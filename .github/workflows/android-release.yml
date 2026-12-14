@@ -1,0 +1,118 @@
+name: Android Release & Auto-Update
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Guardrail Privasi — Pastikan tanpa izin INTERNET
+        run: |
+          if grep -qE "android\.permission\.INTERNET|android\.permission\.ACCESS_NETWORK_STATE" app/src/main/AndroidManifest.xml; then
+            echo "ERROR: Izin INTERNET terdeteksi di AndroidManifest.xml!"
+            exit 1
+          fi
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Jalankan Unit Test sebelum rilis
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Siapkan Keystore & Cek Konfigurasi Rilis
+        id: secrets_check
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          PLAY_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "${{ runner.temp }}/release.jks"
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$PLAY_JSON" ]; then
+            echo "$PLAY_JSON" > "${{ runner.temp }}/play-service-account.json"
+            echo "has_play=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_play=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version_name=1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Signed Release APK & AAB
+        if: steps.secrets_check.outputs.has_keystore == 'true'
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ steps.secrets_check.outputs.version_name }}
+          KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease bundleRelease --stacktrace
+
+      - name: Build Unsigned Release APK (jika keystore belum diisi)
+        if: steps.secrets_check.outputs.has_keystore != 'true'
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ steps.secrets_check.outputs.version_name }}
+        run: gradle assembleDebug --stacktrace
+
+      - name: Salin Artefak Rilis dengan Nama Tetap
+        id: artifact_paths
+        run: |
+          mkdir -p "${{ runner.temp }}/dist"
+          if [ "${{ steps.secrets_check.outputs.has_keystore }}" = "true" ]; then
+            cp app/build/outputs/apk/release/app-release.apk "${{ runner.temp }}/dist/SakuLokal-v${{ steps.secrets_check.outputs.version_name }}.apk"
+            cp app/build/outputs/bundle/release/app-release.aab "${{ runner.temp }}/dist/SakuLokal-v${{ steps.secrets_check.outputs.version_name }}.aab"
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk "${{ runner.temp }}/dist/SakuLokal-v${{ steps.secrets_check.outputs.version_name }}-debug.apk"
+          fi
+
+      - name: Terbitkan ke GitHub Releases (untuk update via Obtainium)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.secrets_check.outputs.version_name }}
+          name: SakuLokal v${{ steps.secrets_check.outputs.version_name }}
+          body: |
+            Rilis otomatis dari commit `${{ github.sha }}`.
+            - Bebas izin INTERNET (100% offline-first).
+            - Gunakan aplikasi Obtainium di Android untuk memeriksa pembaruan otomatis dari GitHub Releases.
+          files: ${{ runner.temp }}/dist/*.apk
+
+      - name: Unggah ke Google Play Internal Testing (Update Latar Belakang Otomatis)
+        if: steps.secrets_check.outputs.has_keystore == 'true' && steps.secrets_check.outputs.has_play == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ runner.temp }}/play-service-account.json
+          packageName: com.sakulokal.app
+          releaseFiles: ${{ runner.temp }}/dist/*.aab
+          track: internal
+          status: completed
+
+      - name: Bersihkan File Rahasia Sementara
+        if: always()
+        run: |
+          rm -f "${{ runner.temp }}/release.jks" "${{ runner.temp }}/play-service-account.json"

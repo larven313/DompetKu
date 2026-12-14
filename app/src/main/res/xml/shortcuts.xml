@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@android:drawable/ic_input_add"
+        android:shortcutId="quick_add_transaction"
+        android:shortcutLongLabel="@string/shortcut_add_transaction_long"
+        android:shortcutShortLabel="@string/shortcut_add_transaction_short">
+        <intent
+            android:action="com.sakulokal.app.ACTION_QUICK_ADD"
+            android:targetClass="com.sakulokal.app.MainActivity"
+            android:targetPackage="com.sakulokal.app" />
+    </shortcut>
+</shortcuts>

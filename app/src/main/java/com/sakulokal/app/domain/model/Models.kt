@@ -1,0 +1,127 @@
+package com.sakulokal.app.domain.model
+
+data class AppPreferences(
+    val onboardingCompleted: Boolean = false,
+    val primaryCurrency: String = "IDR",
+    val cycleStartDay: Int = 1,
+    val appLockEnabled: Boolean = false,
+    val biometricEnabled: Boolean = false,
+    val pinHash: String? = null,
+    val pinSalt: String? = null,
+    val hideBalances: Boolean = false,
+    val autoSaveHighConfidenceScan: Boolean = true,
+    val defaultWalletId: Long? = null
+)
+
+data class Wallet(
+    val id: Long = 0L,
+    val name: String,
+    val type: WalletType,
+    val balanceIdr: Long,
+    val initialBalanceIdr: Long,
+    val creditLimitIdr: Long? = null,
+    val billingCycleDay: Int? = null,
+    val dueDay: Int? = null,
+    val accountLabel: String? = null,
+    val iconKey: String = "wallet",
+    val isArchived: Boolean = false,
+    val sortOrder: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class Category(
+    val id: Long = 0L,
+    val name: String,
+    val parentId: Long? = null,
+    val kind: CategoryKind,
+    val budgetBucket: BudgetBucket = BudgetBucket.NEEDS,
+    val iconKey: String = "category",
+    val isDefault: Boolean = false
+)
+
+data class TransactionSplit(
+    val id: Long = 0L,
+    val transactionId: Long = 0L,
+    val categoryId: Long,
+    val subCategoryId: Long? = null,
+    val amountIdr: Long,
+    val note: String = ""
+)
+
+data class Transaction(
+    val id: Long = 0L,
+    val type: TransactionType,
+    val amountIdr: Long,
+    val interestOrFeeIdr: Long = 0L,
+    val sourceWalletId: Long,
+    val destinationWalletId: Long? = null,
+    val categoryId: Long? = null,
+    val subCategoryId: Long? = null,
+    val occurredAt: Long,
+    val merchantName: String = "",
+    val note: String = "",
+    val tags: List<String> = emptyList(),
+    val receiptCode: String? = null,
+    val receiptImagePath: String? = null,
+    val inputSource: InputSource = InputSource.MANUAL,
+    val isDraft: Boolean = false,
+    val isVerified: Boolean = true,
+    val foreignCurrencyCode: String? = null,
+    val foreignAmountMinor: Long? = null,
+    val exchangeRateIdrPerUnit: Long? = null,
+    val linkedTransferGroupId: String? = null,
+    val debtId: Long? = null,
+    val splits: List<TransactionSplit> = emptyList(),
+    val deletedAt: Long? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class TransactionWithDetails(
+    val transaction: Transaction,
+    val sourceWallet: Wallet,
+    val destinationWallet: Wallet?,
+    val category: Category?,
+    val subCategory: Category?,
+    val splitDetails: List<SplitWithCategory> = emptyList()
+)
+
+data class SplitWithCategory(
+    val split: TransactionSplit,
+    val category: Category
+)
+
+data class TransactionFilter(
+    val query: String = "",
+    val startDateMillis: Long? = null,
+    val endDateMillis: Long? = null,
+    val types: Set<TransactionType> = emptySet(),
+    val walletIds: Set<Long> = emptySet(),
+    val categoryIds: Set<Long> = emptySet(),
+    val tag: String? = null,
+    val minAmountIdr: Long? = null,
+    val maxAmountIdr: Long? = null,
+    val inputSources: Set<InputSource> = emptySet(),
+    val draftsOnly: Boolean = false
+)
+
+data class CashflowSummary(
+    val cycleStartMillis: Long,
+    val cycleEndMillis: Long,
+    val totalIncomeIdr: Long,
+    val totalExpenseIdr: Long,
+    val netCashflowIdr: Long,
+    val liquidBalanceIdr: Long,
+    val investmentBalanceIdr: Long,
+    val creditCardLiabilityIdr: Long,
+    val netWorthIdr: Long
+)
+
+data class HomeUiState(
+    val preferences: AppPreferences = AppPreferences(),
+    val summary: CashflowSummary = CashflowSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
+    val wallets: List<Wallet> = emptyList(),
+    val categories: List<Category> = emptyList(),
+    val recentTransactions: List<TransactionWithDetails> = emptyList(),
+    val draftCount: Int = 0
+)

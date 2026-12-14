@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">SakuLokal</string>
+    <string name="notification_listener_label">Pencatat Otomatis SakuLokal</string>
+    <string name="shortcut_add_transaction_short">Catat Cepat</string>
+    <string name="shortcut_add_transaction_long">Catat Transaksi Cepat</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "SakuLokal",
+  "description": "Aplikasi pencatat dan pengelola keuangan pribadi 100% offline-first dengan Android Kotlin, Jetpack Compose, dan Room.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

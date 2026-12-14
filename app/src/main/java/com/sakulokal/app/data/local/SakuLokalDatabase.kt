@@ -1,0 +1,157 @@
+package com.sakulokal.app.data.local
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.sakulokal.app.data.local.dao.AutomationDao
+import com.sakulokal.app.data.local.dao.CategoryDao
+import com.sakulokal.app.data.local.dao.PreferenceDao
+import com.sakulokal.app.data.local.dao.TransactionDao
+import com.sakulokal.app.data.local.dao.WalletDao
+import com.sakulokal.app.data.local.entity.AppPreferenceEntity
+import com.sakulokal.app.data.local.entity.BudgetAllocationTemplateEntity
+import com.sakulokal.app.data.local.entity.BudgetEntity
+import com.sakulokal.app.data.local.entity.CategoryEntity
+import com.sakulokal.app.data.local.entity.DebtEntity
+import com.sakulokal.app.data.local.entity.DebtPaymentEntity
+import com.sakulokal.app.data.local.entity.NotificationLogEntity
+import com.sakulokal.app.data.local.entity.NotificationRuleEntity
+import com.sakulokal.app.data.local.entity.ProductCatalogEntity
+import com.sakulokal.app.data.local.entity.RecurringBillEntity
+import com.sakulokal.app.data.local.entity.SavingsGoalEntity
+import com.sakulokal.app.data.local.entity.TransactionEntity
+import com.sakulokal.app.data.local.entity.TransactionSplitEntity
+import com.sakulokal.app.data.local.entity.WalletEntity
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+@Database(
+    entities = [
+        AppPreferenceEntity::class,
+        WalletEntity::class,
+        CategoryEntity::class,
+        TransactionEntity::class,
+        TransactionSplitEntity::class,
+        ProductCatalogEntity::class,
+        NotificationRuleEntity::class,
+        NotificationLogEntity::class,
+        BudgetEntity::class,
+        BudgetAllocationTemplateEntity::class,
+        RecurringBillEntity::class,
+        SavingsGoalEntity::class,
+        DebtEntity::class,
+        DebtPaymentEntity::class
+    ],
+    version = 2,
+    exportSchema = true
+)
+@TypeConverters(RoomConverters::class)
+abstract class SakuLokalDatabase : RoomDatabase() {
+    abstract fun preferenceDao(): PreferenceDao
+    abstract fun walletDao(): WalletDao
+    abstract fun categoryDao(): CategoryDao
+    abstract fun transactionDao(): TransactionDao
+    abstract fun automationDao(): AutomationDao
+
+    companion object {
+        const val DATABASE_NAME = "sakulokal_encrypted.db"
+
+        /**
+         * Migrasi v1 -> v2: menambahkan indeks cepat pencarian barcode struk dan kolom defaultWalletId.
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_preferences ADD COLUMN defaultWalletId INTEGER")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_transactions_inputSource ON transactions(inputSource)"
+                )
+            }
+        }
+
+        fun create(context: Context, passphraseBytes: ByteArray): SakuLokalDatabase {
+            System.loadLibrary("sqlcipher")
+            val factory = SupportOpenHelperFactory(passphraseBytes)
+            return Room.databaseBuilder(
+                context.applicationContext,
+                SakuLokalDatabase::class.java,
+                DATABASE_NAME
+            )
+                .openHelperFactory(factory)
+                .addMigrations(MIGRATION_1_2)
+                .build()
+        }
+    }
+}
+
+/**
+ * Mengelola passphrase acak 256-bit untuk SQLCipher yang dibungkus oleh Android Keystore AES-GCM
+ * agar tidak pernah disimpan dalam bentuk teks polos di SharedPreferences.
+ */
+object SqlCipherKeyManager {
+    private const val PREFS_NAME = "sakulokal_keystore_vault"
+    private const val KEY_WRAPPED_PASSPHRASE = "wrapped_db_passphrase"
+    private const val KEY_IV = "wrapped_db_iv"
+    private const val KEYSTORE_ALIAS = "SakuLokalDbMasterKey"
+
+    fun getOrCreatePassphrase(context: Context): ByteArray {
+        val prefs: SharedPreferences =
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val wrapped = prefs.getString(KEY_WRAPPED_PASSPHRASE, null)
+        val ivStr = prefs.getString(KEY_IV, null)
+        val masterKey = getOrCreateMasterKey()
+
+        if (wrapped != null && ivStr != null) {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            val spec = GCMParameterSpec(128, Base64.decode(ivStr, Base64.NO_WRAP))
+            cipher.init(Cipher.DECRYPT_MODE, masterKey, spec)
+            return cipher.doFinal(Base64.decode(wrapped, Base64.NO_WRAP))
+        }
+
+        val rawPassphrase = ByteArray(32)
+        SecureRandom().nextBytes(rawPassphrase)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, masterKey)
+        val encrypted = cipher.doFinal(rawPassphrase)
+
+        prefs.edit()
+            .putString(KEY_WRAPPED_PASSPHRASE, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString(KEY_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .apply()
+
+        return rawPassphrase
+    }
+
+    private fun getOrCreateMasterKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = keyStore.getKey(KEYSTORE_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+
+        val keyGenerator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        )
+        val spec = KeyGenParameterSpec.Builder(
+            KEYSTORE_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+}
