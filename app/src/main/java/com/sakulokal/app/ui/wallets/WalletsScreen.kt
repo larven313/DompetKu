@@ -1,7 +1,10 @@
 package com.sakulokal.app.ui.wallets
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,11 +12,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +48,7 @@ import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.model.WalletType
 import com.sakulokal.app.domain.repository.FinanceRepository
 import com.sakulokal.app.domain.usecase.ReconcileWalletUseCase
+import com.sakulokal.app.ui.theme.RupiahVisualTransformation
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -100,7 +106,9 @@ fun WalletsScreen(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -111,16 +119,23 @@ fun WalletsScreen(
             ) {
                 Button(
                     onClick = { showAddDialog = true },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text("Tambah Dompet")
                 }
                 OutlinedButton(
                     onClick = onOpenQuickTransfer,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
                 ) {
-                    Text("Transfer Cepat")
+                    Icon(Icons.Default.SwapHoriz, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Transfer")
                 }
             }
         }
@@ -128,14 +143,7 @@ fun WalletsScreen(
         grouped.forEach { (type, walletsInGroup) ->
             item(key = "group_${type.name}") {
                 Text(
-                    text = when (type) {
-                        WalletType.CASH -> "Uang Tunai"
-                        WalletType.BANK -> "Rekening Bank"
-                        WalletType.EWALLET -> "E-Wallet"
-                        WalletType.CREDIT_CARD -> "Kartu Kredit"
-                        WalletType.SAVINGS_DEPOSIT -> "Tabungan & Deposito"
-                        WalletType.INVESTMENT -> "Aset Investasi Manual"
-                    },
+                    text = walletGroupLabel(type),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(top = 8.dp)
                 )
@@ -177,7 +185,8 @@ fun WalletsScreen(
                         }
                         TextButton(onClick = { reconcileTarget = wallet }) {
                             Icon(Icons.Default.Tune, contentDescription = null)
-                            Text("Rekonsiliasi")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sesuaikan")
                         }
                     }
                 }
@@ -207,15 +216,26 @@ fun WalletsScreen(
     }
 }
 
+private fun walletGroupLabel(type: WalletType): String = when (type) {
+    WalletType.CASH -> "Uang Tunai"
+    WalletType.BANK -> "Rekening Bank"
+    WalletType.EWALLET -> "E-Wallet"
+    WalletType.CREDIT_CARD -> "Kartu Kredit"
+    WalletType.SAVINGS_DEPOSIT -> "Tabungan & Deposito"
+    WalletType.INVESTMENT -> "Aset Investasi"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddWalletDialog(
     onDismiss: () -> Unit,
     onSave: (Wallet) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf(WalletType.BANK) }
-    var balanceText by remember { mutableStateOf("0") }
+    var selectedType by remember { mutableStateOf(WalletType.EWALLET) }
+    var balanceText by remember { mutableStateOf("") }
     var creditLimitText by remember { mutableStateOf("") }
+    val rupiahTransformation = remember { RupiahVisualTransformation() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -225,41 +245,43 @@ private fun AddWalletDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nama Dompet") },
-                    singleLine = true
+                    label = { Text("Nama Dompet (misal: OVO, GoPay, BSI, Cash)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(WalletType.CASH, WalletType.BANK, WalletType.EWALLET).forEach { type ->
+                Text("Jenis Dompet", style = MaterialTheme.typography.labelMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    WalletType.entries.forEach { type ->
                         FilterChip(
                             selected = selectedType == type,
                             onClick = { selectedType = type },
-                            label = { Text(type.name) }
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(WalletType.CREDIT_CARD, WalletType.SAVINGS_DEPOSIT, WalletType.INVESTMENT).forEach { type ->
-                        FilterChip(
-                            selected = selectedType == type,
-                            onClick = { selectedType = type },
-                            label = { Text(type.name) }
+                            label = { Text(walletGroupLabel(type)) }
                         )
                     }
                 }
                 OutlinedTextField(
                     value = balanceText,
-                    onValueChange = { balanceText = it.filter { ch -> ch.isDigit() || ch == '-' } },
-                    label = { Text("Saldo Awal (Rp)") },
+                    onValueChange = { next ->
+                        balanceText = next.filterIndexed { idx, ch -> ch.isDigit() || (ch == '-' && idx == 0) }
+                    },
+                    label = { Text("Saldo Awal") },
+                    visualTransformation = rupiahTransformation,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 if (selectedType == WalletType.CREDIT_CARD) {
                     OutlinedTextField(
                         value = creditLimitText,
                         onValueChange = { creditLimitText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Limit Kartu Kredit (Rp)") },
+                        label = { Text("Limit Kartu Kredit") },
+                        visualTransformation = rupiahTransformation,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -274,6 +296,7 @@ private fun AddWalletDialog(
                             type = selectedType,
                             balanceIdr = bal,
                             initialBalanceIdr = bal,
+                            iconKey = selectedType.name.lowercase(),
                             creditLimitIdr = creditLimitText.toLongOrNull()
                         )
                     )
@@ -296,6 +319,7 @@ private fun ReconcileWalletDialog(
 ) {
     var actualText by remember { mutableStateOf(wallet.balanceIdr.toString()) }
     var note by remember { mutableStateOf("Penyesuaian saldo riil") }
+    val rupiahTransformation = remember { RupiahVisualTransformation() }
     val actual = actualText.toLongOrNull() ?: wallet.balanceIdr
     val delta = AccountingRules.calculateReconciliationDelta(wallet.balanceIdr, actual)
 
@@ -307,10 +331,14 @@ private fun ReconcileWalletDialog(
                 Text("Saldo tercatat: ${IndonesianFormatters.formatRupiah(wallet.balanceIdr)}")
                 OutlinedTextField(
                     value = actualText,
-                    onValueChange = { actualText = it.filter { ch -> ch.isDigit() || ch == '-' } },
-                    label = { Text("Saldo Riil Saat Ini (Rp)") },
+                    onValueChange = { next ->
+                        actualText = next.filterIndexed { idx, ch -> ch.isDigit() || (ch == '-' && idx == 0) }
+                    },
+                    label = { Text("Saldo Riil Saat Ini") },
+                    visualTransformation = rupiahTransformation,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Text(
                     text = "Selisih penyesuaian: ${IndonesianFormatters.formatRupiah(delta, showPlusSign = true)}",

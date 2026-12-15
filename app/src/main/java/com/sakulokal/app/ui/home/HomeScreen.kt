@@ -1,7 +1,11 @@
 package com.sakulokal.app.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,14 +14,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -34,21 +44,29 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
 import com.sakulokal.app.domain.model.HomeUiState
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
+import com.sakulokal.app.ui.analytics.HomeExpenseChartPreviewCard
+import com.sakulokal.app.ui.theme.CategoryIconCatalog
 
 @Composable
 fun HomeScreen(
     state: HomeUiState,
     onToggleHideBalances: () -> Unit,
     onOpenQuickAdd: () -> Unit,
-    onOpenScanPlaceholder: () -> Unit,
+    onOpenScanReceipt: () -> Unit,
     onOpenDraftQueue: () -> Unit,
     onOpenTransactionsTab: () -> Unit,
+    onOpenExpenseAnalytics: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onEditTransaction: (TransactionWithDetails) -> Unit,
     onDeleteTransaction: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -57,18 +75,48 @@ fun HomeScreen(
         if (hidden) "Rp••••••" else IndonesianFormatters.formatRupiah(amount, showPlus)
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "SakuLokal",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Catatan keuangan harian offline",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Pengaturan & Pembaruan"
+                    )
+                }
+            }
+        }
+
+        item {
             Card(
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                    containerColor = Color(0xFF064E3B)
                 ),
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.padding(18.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -77,49 +125,70 @@ fun HomeScreen(
                         Text(
                             text = "Kekayaan Bersih",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            color = Color(0xFFA7F3D0)
                         )
                         IconButton(onClick = onToggleHideBalances) {
                             Icon(
                                 imageVector = if (hidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 contentDescription = if (hidden) "Tampilkan saldo" else "Sembunyikan saldo",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                tint = Color.White
                             )
                         }
                     }
                     Text(
                         text = maskableRupiah(state.summary.netWorthIdr),
                         style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = Color.White
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
+                    // Kartu kontras tinggi: Pemasukan (Hijau) & Pengeluaran (Merah) agar langsung mudah dibaca
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "Pemasukan Siklus",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            )
-                            Text(
-                                text = maskableRupiah(state.summary.totalIncomeIdr, showPlus = true),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFECFDF5),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = "Pemasukan Siklus",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFF065F46)
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = maskableRupiah(state.summary.totalIncomeIdr, showPlus = true),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF047857),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "Pengeluaran Siklus",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            )
-                            Text(
-                                text = maskableRupiah(-state.summary.totalExpenseIdr),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFFFF1F2),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = "Pengeluaran Siklus",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFF9F1239)
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = maskableRupiah(-state.summary.totalExpenseIdr),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFBE123C),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -139,10 +208,10 @@ fun HomeScreen(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Catat Cepat")
+                    Text("Catat Transaksi")
                 }
                 FilledTonalButton(
-                    onClick = onOpenScanPlaceholder,
+                    onClick = onOpenScanReceipt,
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
@@ -154,8 +223,20 @@ fun HomeScreen(
             }
         }
 
-        if (state.draftCount > 0) {
-            item {
+        // Preview Grafik Pengeluaran di Beranda (diklik -> halaman penuh grafik BI)
+        item {
+            HomeExpenseChartPreviewCard(
+                transactions = state.allPostedTransactions,
+                categories = state.categories,
+                cycleStartMillis = state.summary.cycleStartMillis,
+                cycleEndMillis = state.summary.cycleEndMillis,
+                hideBalances = hidden,
+                onClickOpenFullAnalytics = onOpenExpenseAnalytics
+            )
+        }
+
+        item {
+            AnimatedVisibility(visible = state.draftCount > 0) {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     tonalElevation = 1.dp,
@@ -168,7 +249,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "${state.draftCount} Transaksi di Antrean Draft",
                                 style = MaterialTheme.typography.titleMedium
@@ -193,12 +274,13 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(state.wallets, key = { it.id }) { wallet ->
-                        Card(modifier = Modifier.width(176.dp)) {
+                        Card(modifier = Modifier.width(172.dp)) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(
                                     text = wallet.name,
                                     style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = wallet.type.name,
@@ -240,7 +322,7 @@ fun HomeScreen(
                     ) {
                         Text("Belum ada transaksi tercatat", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Ketuk Catat Cepat untuk mencatat pemasukan, pengeluaran, atau transfer pertama Anda.",
+                            text = "Ketuk tombol + di bawah atau Catat Transaksi untuk mencatat pemasukan, pengeluaran, atau transfer pertama Anda.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -252,6 +334,7 @@ fun HomeScreen(
                 TransactionRowItem(
                     item = item,
                     hideBalance = hidden,
+                    onClick = { onEditTransaction(item) },
                     onDelete = { onDeleteTransaction(item.transaction.id) }
                 )
                 HorizontalDivider()
@@ -265,19 +348,35 @@ fun TransactionRowItem(
     item: TransactionWithDetails,
     hideBalance: Boolean,
     onDelete: () -> Unit,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val tx = item.transaction
+    val displayCategory = item.subCategory ?: item.category
+    val iconColor: Color = when {
+        displayCategory != null -> CategoryIconCatalog.colorFromHex(displayCategory.colorHex)
+        tx.type == TransactionType.TRANSFER -> Color(0xFF0284C7L)
+        tx.type == TransactionType.INCOME -> Color(0xFF047857L)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val rowIcon = when {
+        displayCategory != null -> CategoryIconCatalog.iconForKey(displayCategory.iconKey)
+        tx.type == TransactionType.TRANSFER -> Icons.Default.SwapHoriz
+        else -> Icons.Default.Tune
+    }
+
     val title = tx.merchantName.ifBlank {
-        item.category?.name ?: when (tx.type) {
-            TransactionType.TRANSFER -> "Transfer ${item.sourceWallet.name} -> ${item.destinationWallet?.name.orEmpty()}"
-            TransactionType.ADJUSTMENT -> "Penyesuaian Saldo"
-            else -> tx.type.name
-        }
+        item.subCategory?.name
+            ?: item.category?.name
+            ?: when (tx.type) {
+                TransactionType.TRANSFER -> "Transfer ${item.sourceWallet.name} -> ${item.destinationWallet?.name.orEmpty()}"
+                TransactionType.ADJUSTMENT -> "Penyesuaian Saldo"
+                else -> tx.type.name
+            }
     }
     val signedAmount = when (tx.type) {
         TransactionType.INCOME, TransactionType.DEBT_BORROW, TransactionType.RECEIVABLE_COLLECT -> tx.amountIdr
-        TransactionType.EXPENSE, TransactionType.DEBT_REPAY, TransactionType.RECEIVABLE_LEND -> -tx.amountIdr
+        TransactionType.EXPENSE, TransactionType.DEBT_REPAY, TransactionType.RECEIVABLE_LEND -> -(tx.amountIdr + tx.interestOrFeeIdr)
         TransactionType.TRANSFER -> tx.amountIdr
         TransactionType.ADJUSTMENT -> tx.amountIdr
     }
@@ -293,34 +392,84 @@ fun TransactionRowItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(iconColor.copy(alpha = 0.14f))
+        ) {
+            if (displayCategory != null) {
+                CategoryIconCatalog.CategoryIconGlyph(
+                    iconKey = displayCategory.iconKey,
+                    tint = iconColor,
+                    modifier = Modifier.size(
+                        if (CategoryIconCatalog.isCustomIcon(displayCategory.iconKey)) 34.dp else 20.dp
+                    )
+                )
+            } else {
+                Icon(
+                    imageVector = rowIcon,
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             val subtitleParts = buildList {
                 add(IndonesianFormatters.formatDate(tx.occurredAt))
-                add(item.sourceWallet.name)
+                if (tx.type == TransactionType.TRANSFER && item.destinationWallet != null) {
+                    add("${item.sourceWallet.name} → ${item.destinationWallet.name}")
+                    if (tx.interestOrFeeIdr > 0L) {
+                        add("Admin ${IndonesianFormatters.formatRupiah(tx.interestOrFeeIdr)}")
+                    }
+                } else {
+                    add(item.sourceWallet.name)
+                }
                 if (item.splitDetails.isNotEmpty()) {
                     add("${item.splitDetails.size} split")
                 } else if (item.category != null) {
-                    add(item.category.name)
+                    val catText = if (item.subCategory != null) "${item.category.name} · ${item.subCategory.name}" else item.category.name
+                    add(catText)
                 }
             }
             Text(
                 text = subtitleParts.joinToString(" · "),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+            if (tx.note.isNotBlank()) {
+                Text(
+                    text = tx.note,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = amountText,
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = when (tx.type) {
-                    TransactionType.INCOME -> MaterialTheme.colorScheme.primary
-                    TransactionType.EXPENSE -> MaterialTheme.colorScheme.error
+                    TransactionType.INCOME -> Color(0xFF047857)
+                    TransactionType.EXPENSE, TransactionType.DEBT_REPAY -> Color(0xFFBE123C)
                     else -> MaterialTheme.colorScheme.onSurface
                 }
             )

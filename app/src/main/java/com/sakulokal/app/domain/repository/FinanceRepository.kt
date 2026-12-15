@@ -2,6 +2,7 @@ package com.sakulokal.app.domain.repository
 
 import com.sakulokal.app.domain.model.AppPreferences
 import com.sakulokal.app.domain.model.Category
+import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.model.TransactionFilter
 import com.sakulokal.app.domain.model.TransactionWithDetails
@@ -12,6 +13,7 @@ interface FinanceRepository {
     fun observePreferences(): Flow<AppPreferences>
     fun observeWallets(): Flow<List<Wallet>>
     fun observeCategories(): Flow<List<Category>>
+    fun observeRecurringRules(): Flow<List<RecurringRule>>
     fun observePostedTransactions(): Flow<List<TransactionWithDetails>>
     fun observeDraftTransactions(): Flow<List<TransactionWithDetails>>
     fun observeDraftCount(): Flow<Int>
@@ -26,12 +28,18 @@ interface FinanceRepository {
 
     suspend fun toggleHideBalances()
     suspend fun ensureDefaultCategoriesSeeded()
+    suspend fun saveCustomCategory(category: Category): Long
 
     suspend fun saveWallet(wallet: Wallet): Long
     suspend fun reconcileWallet(walletId: Long, actualBalanceIdr: Long, note: String): Long
 
     suspend fun recordTransaction(transaction: Transaction): Long
-    suspend fun confirmDraftTransaction(transactionId: Long): Unit
+    suspend fun saveRecurringRule(rule: RecurringRule): Long
+    suspend fun toggleRecurringRuleActive(ruleId: Long, active: Boolean)
+    suspend fun deleteRecurringRule(ruleId: Long)
+    suspend fun processDueRecurringRules(nowMillis: Long = System.currentTimeMillis()): Int
+
+    suspend fun confirmDraftTransaction(transactionId: Long)
     suspend fun softDeleteTransaction(transactionId: Long): Transaction?
     suspend fun restoreSoftDeletedTransaction(transactionId: Long): Boolean
     suspend fun findByReceiptCode(receiptCode: String): Transaction?
@@ -45,6 +53,8 @@ interface FinanceRepository {
         transactions: List<TransactionWithDetails>,
         filter: TransactionFilter
     ): List<TransactionWithDetails>
+
+    suspend fun importTransactions(entries: List<com.sakulokal.app.domain.model.ImportedTransactionEntry>): Int
 
     suspend fun loadSampleSeedData()
     suspend fun clearAllData()

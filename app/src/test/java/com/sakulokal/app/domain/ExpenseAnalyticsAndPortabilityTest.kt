@@ -1,0 +1,146 @@
+package com.sakulokal.app.domain
+
+import androidx.compose.ui.text.AnnotatedString
+import com.google.common.truth.Truth.assertThat
+import com.sakulokal.app.data.portability.PortabilityParsers
+import com.sakulokal.app.domain.calculator.AnalyticsPeriod
+import com.sakulokal.app.domain.calculator.ExpenseAnalyticsCalculator
+import com.sakulokal.app.domain.model.Category
+import com.sakulokal.app.domain.model.CategoryKind
+import com.sakulokal.app.domain.model.Transaction
+import com.sakulokal.app.domain.model.TransactionSplit
+import com.sakulokal.app.domain.model.TransactionType
+import com.sakulokal.app.domain.model.TransactionWithDetails
+import com.sakulokal.app.domain.model.Wallet
+import com.sakulokal.app.domain.model.WalletType
+import com.sakulokal.app.ui.theme.RupiahVisualTransformation
+import org.junit.Test
+
+class ExpenseAnalyticsAndPortabilityTest {
+
+    @Test
+    fun rupiahVisualTransformationFormatsInlineWithReversibleOffsets() {
+        val vt = RupiahVisualTransformation()
+
+        val empty = vt.filter(AnnotatedString(""))
+        assertThat(empty.text.text).isEqualTo("Rp. ")
+        assertThat(empty.offsetMapping.originalToTransformed(0)).isEqualTo(4)
+        assertThat(empty.offsetMapping.transformedToOriginal(2)).isEqualTo(0)
+
+        val million = vt.filter(AnnotatedString("1250000"))
+        assertThat(million.text.text).isEqualTo("Rp. 1.250.000")
+        assertThat(million.offsetMapping.originalToTransformed(7)).isEqualTo(13)
+        assertThat(million.offsetMapping.transformedToOriginal(13)).isEqualTo(7)
+
+        val negative = vt.filter(AnnotatedString("-50000"))
+        assertThat(negative.text.text).isEqualTo("-Rp. 50.000")
+        assertThat(negative.offsetMapping.originalToTransformed(6)).isEqualTo(11)
+    }
+
+    @Test
+    fun csvParserHandlesSemicolonIndonesianFormatsAndTypes() {
+        val csv = """
+            Tanggal;Tipe;Nominal;Biaya Admin;Dompet Sumber;Dompet Tujuan;Kategori;Sub Kategori;Judul;Catatan
+            2026-12-01;Pemasukan;Rp. 8.500.000;0;Bank BSI;;Gaji;Gaji Pokok;Gaji Kantor;Bulan Des
+            03/12/2026;Pengeluaran;125000;0;OVO;;Tagihan & Utilitas;Listrik;Token PLN;Prabayar
+            05/12/2026;Transfer;500.000;2.500;Bank BSI;GoPay;;;Top Up GoPay;Saldo harian
+        """.trimIndent()
+
+        val entries = PortabilityParsers.parseCsvText(csv)
+        assertThat(entries).hasSize(3)
+        assertThat(entries[0].type).isEqualTo(TransactionType.INCOME)
+        assertThat(entries[0].amountIdr).isEqualTo(8_500_000L)
+        assertThat(entries[1].type).isEqualTo(TransactionType.EXPENSE)
+        assertThat(entries[1].subCategoryName).isEqualTo("Listrik")
+        assertThat(entries[2].type).isEqualTo(TransactionType.TRANSFER)
+        assertThat(entries[2].feeIdr).isEqualTo(2_500L)
+        assertThat(entries[2].destinationWalletName).isEqualTo("GoPay")
+    }
+
+    @Test
+    fun pdfLineParserExtractsDatedTransactions() {
+        val samplePdfText = """
+            Laporan Keuangan SakuLokal
+            2026-12-10  |  Pengeluaran  |  Indomaret Kemang  |  Belanja  Rp85.500
+            2026-12-11  |  Pemasukan    |  Bonus Proyek      |  Gaji     +Rp1.500.000
+        """.trimIndent()
+
+        val entries = PortabilityParsers.parsePdfTextLines(samplePdfText)
+        assertThat(entries).hasSize(2)
+        assertThat(entries[0].type).isEqualTo(TransactionType.EXPENSE)
+        assertThat(entries[0].amountIdr).isEqualTo(85_500L)
+        assertThat(entries[1].type).isEqualTo(TransactionType.INCOME)
+        assertThat(entries[1].amountIdr).isEqualTo(1_500_000L)
+    }
+
+    @Test
+    fun expenseAnalyticsRanksCategoriesDescendingAndIncludesSplits() {
+        val now = System.currentTimeMillis()
+        val wallet = Wallet(1L, "Cash", WalletType.CASH, 500_000L, 500_000L)
+        val food = Category(1L, "Makanan", null, CategoryKind.EXPENSE)
+        val bills = Category(2L, "Tagihan", null, CategoryKind.EXPENSE)
+
+        val txs = listOf(
+            TransactionWithDetails(
+                transaction = Transaction(
+                    id = 1L,
+                    type = TransactionType.EXPENSE,
+                    amountIdr = 300_000L,
+                    sourceWalletId = 1L,
+                    categoryId = 2L,
+                    occurredAt = now
+                ),
+                sourceWallet = wallet,
+                destinationWallet = null,
+                category = bills,
+                subCategory = null
+            ),
+            TransactionWithDetails(
+                transaction = Transaction(
+                    id = 2L,
+                    type = TransactionType.EXPENSE,
+                    amountIdr = 150_000L,
+                    sourceWalletId = 1L,
+                    occurredAt = now,
+                    splits = listOf(
+                        TransactionSplit(1L, 2L, 1L, amountIdr = 100_000L),
+                        TransactionSplit(2L, 2L, 2L, amountIdr = 50_000L)
+                    )
+                ),
+                sourceWallet = wallet,
+                destinationWallet = null,
+                category = null,
+                subCategory = null
+            ),
+            TransactionWithDetails(
+                transaction = Transaction(
+                    id = 3L,
+                    type = TransactionType.INCOME,
+                    amountIdr = 2_000_000L,
+                    sourceWalletId = 1L,
+                    occurredAt = now
+                ),
+                sourceWallet = wallet,
+                destinationWallet = null,
+                category = null,
+                subCategory = null
+            )
+        )
+
+        val summary = ExpenseAnalyticsCalculator.compute(
+            transactions = txs,
+            categories = listOf(food, bills),
+            period = AnalyticsPeriod.ALL,
+            cycleStartMillis = now - 86_400_000L,
+            cycleEndMillis = now + 86_400_000L
+        )
+
+        assertThat(summary.totalExpenseIdr).isEqualTo(450_000L)
+        assertThat(summary.totalIncomeIdr).isEqualTo(2_000_000L)
+        assertThat(summary.dailyPoints.last().incomeIdr).isEqualTo(2_000_000L)
+        assertThat(summary.categorySlices.first().name).isEqualTo("Tagihan")
+        assertThat(summary.categorySlices.first().amountIdr).isEqualTo(350_000L)
+        assertThat(summary.categorySlices[1].name).isEqualTo("Makanan")
+        assertThat(summary.categorySlices[1].amountIdr).isEqualTo(100_000L)
+    }
+}

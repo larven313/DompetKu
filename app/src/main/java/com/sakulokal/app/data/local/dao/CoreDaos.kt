@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Update
 import com.sakulokal.app.data.local.entity.AppPreferenceEntity
 import com.sakulokal.app.data.local.entity.CategoryEntity
+import com.sakulokal.app.data.local.entity.RecurringBillEntity
 import com.sakulokal.app.data.local.entity.WalletEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -51,7 +52,7 @@ interface WalletDao {
 
 @Dao
 interface CategoryDao {
-    @Query("SELECT * FROM categories ORDER BY isDefault DESC, name ASC")
+    @Query("SELECT * FROM categories ORDER BY parentId IS NOT NULL ASC, isDefault DESC, name ASC")
     fun observeAll(): Flow<List<CategoryEntity>>
 
     @Query("SELECT * FROM categories ORDER BY id ASC")
@@ -66,9 +67,36 @@ interface CategoryDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(category: CategoryEntity): Long
 
+    @Update
+    suspend fun update(category: CategoryEntity)
+
     @Query("SELECT COUNT(*) FROM categories")
     suspend fun count(): Int
 
     @Query("DELETE FROM categories")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface RecurringBillDao {
+    @Query("SELECT * FROM recurring_bills ORDER BY isActive DESC, nextDueAt ASC")
+    fun observeAll(): Flow<List<RecurringBillEntity>>
+
+    @Query("SELECT * FROM recurring_bills WHERE isActive = 1 AND nextDueAt <= :nowMillis ORDER BY nextDueAt ASC")
+    suspend fun getDueRules(nowMillis: Long): List<RecurringBillEntity>
+
+    @Query("SELECT * FROM recurring_bills WHERE id = :id")
+    suspend fun getById(id: Long): RecurringBillEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(rule: RecurringBillEntity): Long
+
+    @Update
+    suspend fun update(rule: RecurringBillEntity)
+
+    @Query("DELETE FROM recurring_bills WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM recurring_bills")
     suspend fun deleteAll()
 }

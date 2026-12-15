@@ -1,22 +1,46 @@
 package com.sakulokal.app.ui.plans
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,21 +48,37 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sakulokal.app.BuildConfig
+import com.sakulokal.app.data.portability.DataPortabilityManager
 import com.sakulokal.app.data.update.GitHubAppUpdater
 import com.sakulokal.app.data.update.ReleaseUpdateInfo
 import com.sakulokal.app.data.update.UpdateCheckResult
+import com.sakulokal.app.domain.calculator.AccountingRules
+import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.model.CustomIntervalUnit
+import com.sakulokal.app.domain.model.ImportedTransactionEntry
+import com.sakulokal.app.domain.model.RecurrenceFrequency
+import com.sakulokal.app.domain.model.RecurringRule
+import com.sakulokal.app.domain.model.TransactionType
+import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.repository.FinanceRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.UnknownHostException
 import javax.inject.Inject
@@ -56,11 +96,16 @@ sealed interface UpdatePhase {
 data class SettingsUpdateUiState(
     val currentVersionText: String = "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
     val repositorySlug: String = "",
-    val phase: UpdatePhase = UpdatePhase.Idle
+    val phase: UpdatePhase = UpdatePhase.Idle,
+    val isPortabilityBusy: Boolean = false,
+    val portabilityMessage: String? = null,
+    val pendingImportEntries: List<ImportedTransactionEntry> = emptyList(),
+    val pendingImportFileName: String = ""
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val repository: FinanceRepository,
     private val updater: GitHubAppUpdater
 ) : ViewModel() {
@@ -138,28 +183,336 @@ class SettingsViewModel @Inject constructor(
     fun clearAllData() {
         viewModelScope.launch { repository.clearAllData() }
     }
+
+    fun exportCsvToUri(uri: Uri) {
+        viewModelScope.launch {
+            _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            runCatching {
+                val posted = repository.observePostedTransactions().first()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        DataPortabilityManager.exportCsv(out, posted)
+                    } ?: error("Gagal membuka lokasi simpan CSV")
+                }
+                posted.size
+            }.onSuccess { count ->
+                _updateState.update {
+                    it.copy(isPortabilityBusy = false, portabilityMessage = "Berhasil export $count transaksi ke CSV.")
+                }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(isPortabilityBusy = false, portabilityMessage = err.message ?: "Gagal export CSV")
+                }
+            }
+        }
+    }
+
+    fun exportCsvTemplateToUri(uri: Uri) {
+        viewModelScope.launch {
+            _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        DataPortabilityManager.exportCsvTemplate(out)
+                    } ?: error("Gagal menyimpan template CSV")
+                }
+            }.onSuccess {
+                _updateState.update {
+                    it.copy(isPortabilityBusy = false, portabilityMessage = "Template CSV berhasil disimpan.")
+                }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(isPortabilityBusy = false, portabilityMessage = err.message ?: "Gagal menyimpan template")
+                }
+            }
+        }
+    }
+
+    fun exportXlsxToUri(uri: Uri) {
+        viewModelScope.launch {
+            _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            runCatching {
+                val posted = repository.observePostedTransactions().first()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        DataPortabilityManager.exportXlsx(out, posted)
+                    } ?: error("Gagal membuka lokasi simpan Excel")
+                }
+                posted.size
+            }.onSuccess { count ->
+                _updateState.update {
+                    it.copy(isPortabilityBusy = false, portabilityMessage = "Berhasil export $count transaksi ke Excel (.xlsx).")
+                }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(isPortabilityBusy = false, portabilityMessage = err.message ?: "Gagal export Excel")
+                }
+            }
+        }
+    }
+
+    fun exportPdfToUri(uri: Uri) {
+        viewModelScope.launch {
+            _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            runCatching {
+                val posted = repository.observePostedTransactions().first()
+                val wallets = repository.observeWallets().first()
+                val prefs = repository.observePreferences().first()
+                val (startMs, endMs) = IndonesianFormatters.currentCycleBounds(prefs.cycleStartDay)
+                val summary = AccountingRules.calculateCashflowSummary(
+                    transactions = posted.map { it.transaction },
+                    wallets = wallets,
+                    cycleStartMillis = startMs,
+                    cycleEndMillis = endMs
+                )
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        DataPortabilityManager.exportPdf(out, posted, summary)
+                    } ?: error("Gagal membuka lokasi simpan PDF")
+                }
+                posted.size
+            }.onSuccess { count ->
+                _updateState.update {
+                    it.copy(isPortabilityBusy = false, portabilityMessage = "Laporan PDF ($count transaksi) berhasil disimpan.")
+                }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(isPortabilityBusy = false, portabilityMessage = err.message ?: "Gagal export PDF")
+                }
+            }
+        }
+    }
+
+    fun previewImportFromUri(uri: Uri) {
+        viewModelScope.launch {
+            _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            val name = withContext(Dispatchers.IO) {
+                DataPortabilityManager.resolveDisplayName(context, uri)
+            }
+            val parsed = withContext(Dispatchers.IO) {
+                DataPortabilityManager.parseImportFile(context, uri, name)
+            }
+            parsed.onSuccess { entries ->
+                if (entries.isEmpty()) {
+                    _updateState.update {
+                        it.copy(
+                            isPortabilityBusy = false,
+                            portabilityMessage = "Tidak ada baris transaksi valid ditemukan di $name. Coba pakai Template CSV."
+                        )
+                    }
+                } else {
+                    _updateState.update {
+                        it.copy(
+                            isPortabilityBusy = false,
+                            pendingImportEntries = entries,
+                            pendingImportFileName = name.ifBlank { "Dokumen Impor" }
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(isPortabilityBusy = false, portabilityMessage = err.message ?: "Gagal membaca file impor")
+                }
+            }
+        }
+    }
+
+    fun confirmPendingImport() {
+        val entries = _updateState.value.pendingImportEntries
+        if (entries.isEmpty()) return
+        viewModelScope.launch {
+            _updateState.update { it.copy(isPortabilityBusy = true) }
+            runCatching {
+                repository.importTransactions(entries)
+            }.onSuccess { imported ->
+                _updateState.update {
+                    it.copy(
+                        isPortabilityBusy = false,
+                        pendingImportEntries = emptyList(),
+                        pendingImportFileName = "",
+                        portabilityMessage = "Berhasil mengimpor $imported transaksi ke penyimpanan lokal."
+                    )
+                }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(
+                        isPortabilityBusy = false,
+                        pendingImportEntries = emptyList(),
+                        pendingImportFileName = "",
+                        portabilityMessage = err.message ?: "Gagal menyimpan data impor"
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissPendingImport() {
+        _updateState.update {
+            it.copy(pendingImportEntries = emptyList(), pendingImportFileName = "")
+        }
+    }
 }
 
 @Composable
-fun PlansOverviewScreen(modifier: Modifier = Modifier) {
+fun PlansOverviewScreen(
+    recurringRules: List<RecurringRule>,
+    wallets: List<Wallet>,
+    onToggleRuleActive: (Long, Boolean) -> Unit,
+    onDeleteRule: (Long) -> Unit,
+    onRunDueNow: () -> Unit,
+    onOpenNewTransaction: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val walletMap = remember(wallets) { wallets.associateBy { it.id } }
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Rencana Keuangan", style = MaterialTheme.typography.titleLarge)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Repeat,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text("Jadwal Transaksi Berulang", style = MaterialTheme.typography.titleLarge)
+                    }
                     Text(
-                        text = "Modul anggaran persentase 50/30/20, tagihan berulang (WorkManager), target tabungan, dan buku utang/piutang akan diaktifkan penuh pada Tahap 3 di atas skema Room yang sudah tersedia.",
+                        text = "Gaji bulanan, tagihan listrik, sewa rumah, atau langganan otomatis dicatat sesuai jadwal tanpa perlu input ulang.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenNewTransaction,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Buat Jadwal")
+                        }
+                        OutlinedButton(
+                            onClick = onRunDueNow,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Cek Jatuh Tempo")
+                        }
+                    }
                 }
+            }
+        }
+
+        if (recurringRules.isEmpty()) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Belum ada transaksi berulang", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Saat mencatat transaksi baru, centang 'Transaksi Berulang?' untuk menjadwalkan per hari, minggu, bulan, tahun, atau custom.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(recurringRules, key = { it.id }) { rule ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(rule.title, style = MaterialTheme.typography.titleMedium)
+                            val typeText = when (rule.type) {
+                                TransactionType.INCOME -> "Pemasukan"
+                                TransactionType.TRANSFER -> "Transfer"
+                                else -> "Pengeluaran"
+                            }
+                            val freqText = when (rule.frequency) {
+                                RecurrenceFrequency.DAILY -> "Per Hari"
+                                RecurrenceFrequency.WEEKLY -> "Per Minggu"
+                                RecurrenceFrequency.MONTHLY -> "Per Bulan"
+                                RecurrenceFrequency.YEARLY -> "Per Tahun"
+                                RecurrenceFrequency.CUSTOM -> {
+                                    val unitLabel = when (rule.customIntervalUnit) {
+                                        CustomIntervalUnit.DAYS -> "Hari"
+                                        CustomIntervalUnit.WEEKS -> "Minggu"
+                                        CustomIntervalUnit.MONTHS -> "Bulan"
+                                        CustomIntervalUnit.YEARS -> "Tahun"
+                                    }
+                                    "Setiap ${rule.customIntervalValue} $unitLabel"
+                                }
+                            }
+                            val walletName = walletMap[rule.walletId]?.name ?: "Dompet"
+                            Text(
+                                text = "$typeText · $freqText · $walletName",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Berikutnya: ${IndonesianFormatters.formatDate(rule.nextDueAt)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = IndonesianFormatters.formatRupiah(rule.amountIdr),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Switch(
+                                checked = rule.isActive,
+                                onCheckedChange = { active -> onToggleRuleActive(rule.id, active) }
+                            )
+                            IconButton(onClick = { onDeleteRule(rule.id) }) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Hapus jadwal berulang"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onOpenSettings,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Pengaturan, Data Contoh & Cek Pembaruan")
             }
         }
     }
@@ -173,17 +526,59 @@ fun InsightAndSettingsScreen(
     onDownloadAndInstall: (ReleaseUpdateInfo) -> Unit,
     onOpenInstallPermission: () -> Unit,
     onInstallDownloadedApk: (File) -> Unit,
+    onExportCsv: (Uri) -> Unit,
+    onExportCsvTemplate: (Uri) -> Unit,
+    onExportXlsx: (Uri) -> Unit,
+    onExportPdf: (Uri) -> Unit,
+    onPreviewImportFile: (Uri) -> Unit,
+    onConfirmImport: () -> Unit,
+    onDismissImport: () -> Unit,
     onLoadSampleData: () -> Unit,
     onClearAllData: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var confirmResetStep by remember { mutableStateOf(0) }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri -> if (uri != null) onExportCsv(uri) }
+
+    val exportTemplateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri -> if (uri != null) onExportCsvTemplate(uri) }
+
+    val exportXlsxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri -> if (uri != null) onExportXlsx(uri) }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri -> if (uri != null) onExportPdf(uri) }
+
+    val importFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onPreviewImportFile(uri) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (onBack != null) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                    }
+                    Text("Pengaturan & Pembaruan", style = MaterialTheme.typography.titleLarge)
+                }
+            }
+        }
+
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -304,6 +699,86 @@ fun InsightAndSettingsScreen(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Text("Import & Export Data (CSV, Excel, PDF)", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Impor catatan keuangan lama Anda dari file CSV, Excel (.xlsx), atau PDF langsung di perangkat tanpa internet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (updateState.isPortabilityBusy) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    updateState.portabilityMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            importFileLauncher.launch(
+                                arrayOf(
+                                    "text/csv",
+                                    "text/comma-separated-values",
+                                    "text/plain",
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    "application/pdf"
+                                )
+                            )
+                        },
+                        enabled = !updateState.isPortabilityBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.UploadFile, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Import Data (CSV / Excel .xlsx / PDF)")
+                    }
+                    OutlinedButton(
+                        onClick = { exportTemplateLauncher.launch("template_import_sakulokal.csv") },
+                        enabled = !updateState.isPortabilityBusy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Unduh Template CSV")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { exportCsvLauncher.launch("sakulokal_transaksi.csv") },
+                            enabled = !updateState.isPortabilityBusy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Export CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { exportXlsxLauncher.launch("sakulokal_transaksi.xlsx") },
+                            enabled = !updateState.isPortabilityBusy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { exportPdfLauncher.launch("sakulokal_laporan.pdf") },
+                            enabled = !updateState.isPortabilityBusy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Export PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text("Data Contoh & Privasi Lokal", style = MaterialTheme.typography.titleLarge)
                     Text(
                         text = "Seluruh data keuangan disimpan terenkripsi lokal (Room + SQLCipher) dan tidak pernah dikirim ke server mana pun.",
@@ -360,6 +835,69 @@ fun InsightAndSettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmResetStep = 0 }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (updateState.pendingImportEntries.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = onDismissImport,
+            title = { Text("Konfirmasi Import Data") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Ditemukan ${updateState.pendingImportEntries.size} transaksi dari ${updateState.pendingImportFileName}. Dompet atau kategori baru akan dibuat otomatis jika belum ada.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    HorizontalDivider()
+                    updateState.pendingImportEntries.take(8).forEach { entry ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.merchantName.ifBlank { entry.categoryName ?: "Transaksi" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${IndonesianFormatters.formatDate(entry.occurredAt)} · ${entry.sourceWalletName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = IndonesianFormatters.formatRupiah(entry.amountIdr),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (updateState.pendingImportEntries.size > 8) {
+                        Text(
+                            text = "...dan ${updateState.pendingImportEntries.size - 8} transaksi lainnya",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = onConfirmImport) {
+                    Text("Import ${updateState.pendingImportEntries.size} Data")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissImport) { Text("Batal") }
             }
         )
     }

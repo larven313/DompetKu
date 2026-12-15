@@ -18,6 +18,12 @@ export type TransactionType =
 
 export type InputSource = 'MANUAL' | 'BARCODE' | 'OCR' | 'NOTIFICATION' | 'RECURRING';
 
+export type RecurrenceFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY' | 'CUSTOM';
+
+export type CustomIntervalUnit = 'DAYS' | 'WEEKS' | 'MONTHS' | 'YEARS';
+
+export type DateFilterPreset = 'LAST_1_DAY' | 'LAST_1_WEEK' | 'LAST_1_MONTH' | 'CUSTOM';
+
 export interface AppPreferences {
   onboardingCompleted: boolean;
   primaryCurrency: string;
@@ -42,12 +48,17 @@ export interface Wallet {
 export interface Category {
   id: number;
   name: string;
+  parentId?: number | null;
   kind: 'EXPENSE' | 'INCOME' | 'DEBT_FEE';
+  iconKey: string;
+  colorHex: string;
+  isDefault?: boolean;
 }
 
 export interface TransactionSplit {
   id: number;
   categoryId: number;
+  subCategoryId?: number;
   amountIdr: number;
   note: string;
 }
@@ -60,6 +71,7 @@ export interface Transaction {
   sourceWalletId: number;
   destinationWalletId?: number;
   categoryId?: number;
+  subCategoryId?: number;
   occurredAt: number;
   merchantName: string;
   note: string;
@@ -67,9 +79,34 @@ export interface Transaction {
   receiptCode?: string;
   inputSource: InputSource;
   isDraft: boolean;
+  recurringRuleId?: number;
   foreignCurrencyCode?: string;
   foreignAmountMinor?: number;
   exchangeRateIdrPerUnit?: number;
   splits: TransactionSplit[];
   deletedAt?: number | null;
+}
+
+export interface RecurringRule {
+  id: number;
+  title: string;
+  type: TransactionType;
+  amountIdr: number;
+  interestOrFeeIdr: number;
+  walletId: number;
+  destinationWalletId?: number;
+  categoryId?: number;
+  subCategoryId?: number;
+  frequency: RecurrenceFrequency;
+  customIntervalValue: number;
+  customIntervalUnit: CustomIntervalUnit;
+  nextDueAt: number;
+  note: string;
+  isActive: boolean;
+}
+
+export interface RecurringConfigInput {
+  frequency: RecurrenceFrequency;
+  customIntervalValue: number;
+  customIntervalUnit: CustomIntervalUnit;
 }

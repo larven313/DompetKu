@@ -36,6 +36,7 @@ data class Category(
     val kind: CategoryKind,
     val budgetBucket: BudgetBucket = BudgetBucket.NEEDS,
     val iconKey: String = "category",
+    val colorHex: Long = 0xFF047857L,
     val isDefault: Boolean = false
 )
 
@@ -71,6 +72,7 @@ data class Transaction(
     val exchangeRateIdrPerUnit: Long? = null,
     val linkedTransferGroupId: String? = null,
     val debtId: Long? = null,
+    val recurringRuleId: Long? = null,
     val splits: List<TransactionSplit> = emptyList(),
     val deletedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
@@ -91,8 +93,29 @@ data class SplitWithCategory(
     val category: Category
 )
 
+data class RecurringRule(
+    val id: Long = 0L,
+    val title: String,
+    val type: TransactionType,
+    val amountIdr: Long,
+    val interestOrFeeIdr: Long = 0L,
+    val walletId: Long,
+    val destinationWalletId: Long? = null,
+    val categoryId: Long? = null,
+    val subCategoryId: Long? = null,
+    val frequency: RecurrenceFrequency,
+    val customIntervalValue: Int = 1,
+    val customIntervalUnit: CustomIntervalUnit = CustomIntervalUnit.MONTHS,
+    val nextDueAt: Long,
+    val reminderDaysBefore: Int = 1,
+    val autoCreateTransaction: Boolean = true,
+    val note: String = "",
+    val isActive: Boolean = true
+)
+
 data class TransactionFilter(
     val query: String = "",
+    val datePreset: DateFilterPreset = DateFilterPreset.LAST_1_MONTH,
     val startDateMillis: Long? = null,
     val endDateMillis: Long? = null,
     val types: Set<TransactionType> = emptySet(),
@@ -117,11 +140,27 @@ data class CashflowSummary(
     val netWorthIdr: Long
 )
 
+data class ImportedTransactionEntry(
+    val occurredAt: Long,
+    val type: TransactionType,
+    val amountIdr: Long,
+    val feeIdr: Long = 0L,
+    val sourceWalletName: String,
+    val destinationWalletName: String? = null,
+    val categoryName: String? = null,
+    val subCategoryName: String? = null,
+    val merchantName: String = "",
+    val note: String = "",
+    val receiptCode: String? = null
+)
+
 data class HomeUiState(
     val preferences: AppPreferences = AppPreferences(),
     val summary: CashflowSummary = CashflowSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
     val wallets: List<Wallet> = emptyList(),
     val categories: List<Category> = emptyList(),
+    val recurringRules: List<RecurringRule> = emptyList(),
     val recentTransactions: List<TransactionWithDetails> = emptyList(),
+    val allPostedTransactions: List<TransactionWithDetails> = emptyList(),
     val draftCount: Int = 0
 )

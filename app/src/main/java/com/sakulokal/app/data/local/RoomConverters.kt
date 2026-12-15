@@ -3,6 +3,7 @@ package com.sakulokal.app.data.local
 import androidx.room.TypeConverter
 import com.sakulokal.app.domain.model.BudgetBucket
 import com.sakulokal.app.domain.model.CategoryKind
+import com.sakulokal.app.domain.model.CustomIntervalUnit
 import com.sakulokal.app.domain.model.DebtDirection
 import com.sakulokal.app.domain.model.InputSource
 import com.sakulokal.app.domain.model.NotificationMode
@@ -46,6 +47,12 @@ class RoomConverters {
 
     @TypeConverter
     fun toRecurrenceFrequency(value: String): RecurrenceFrequency = RecurrenceFrequency.valueOf(value)
+
+    @TypeConverter
+    fun fromCustomIntervalUnit(value: CustomIntervalUnit): String = value.name
+
+    @TypeConverter
+    fun toCustomIntervalUnit(value: String): CustomIntervalUnit = CustomIntervalUnit.valueOf(value)
 
     @TypeConverter
     fun fromDebtDirection(value: DebtDirection): String = value.name

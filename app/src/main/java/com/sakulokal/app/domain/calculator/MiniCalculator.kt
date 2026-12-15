@@ -1,10 +1,61 @@
 package com.sakulokal.app.domain.calculator
 
+import com.sakulokal.app.domain.formatter.IndonesianFormatters
+
 /**
  * Kalkulator mini berbasis bilangan bulat Long (tanpa Float/Double) untuk kolom nominal cepat.
- * Mendukung operator +, -, *, / (atau × dan ÷) dengan prioritas operator standar.
+ * Mendukung operator +, -, *, / (atau × dan ÷) serta pemformatan live Rupiah langsung di kolom input.
  */
 object MiniCalculator {
+
+    private fun formatWithPrefix(amount: Long): String {
+        val raw = kotlin.math.abs(amount).toString()
+        val grouped = buildString {
+            for (i in raw.indices) {
+                append(raw[i])
+                val rem = raw.length - 1 - i
+                if (rem > 0 && rem % 3 == 0) append('.')
+            }
+        }
+        return if (amount < 0L) "-Rp. $grouped" else "Rp. $grouped"
+    }
+
+    fun formatLiveExpressionDisplay(expression: String): String {
+        val cleaned = expression
+            .replace(".", "")
+            .replace(",", "")
+            .replace("*", "×")
+            .replace("x", "×", ignoreCase = true)
+            .replace("/", "÷")
+            .replace(" ", "")
+        if (cleaned.isEmpty()) return "Rp. 0"
+
+        val out = StringBuilder()
+        var numBuf = StringBuilder()
+
+        fun flushNumber() {
+            if (numBuf.isNotEmpty()) {
+                val parsed = numBuf.toString().toLongOrNull()
+                if (parsed != null) {
+                    out.append(formatWithPrefix(parsed))
+                } else {
+                    out.append("Rp. ").append(numBuf)
+                }
+                numBuf = StringBuilder()
+            }
+        }
+
+        for (ch in cleaned) {
+            if (ch.isDigit()) {
+                numBuf.append(ch)
+            } else if (ch in charArrayOf('+', '-', '×', '÷')) {
+                flushNumber()
+                out.append(' ').append(ch).append(' ')
+            }
+        }
+        flushNumber()
+        return out.toString().trim().ifEmpty { "Rp. 0" }
+    }
 
     fun evaluateToLong(expression: String): Result<Long> {
         val cleaned = expression
@@ -63,11 +114,9 @@ object MiniCalculator {
     private fun evaluateTokens(tokens: List<String>): Long {
         if (tokens.isEmpty()) throw IllegalArgumentException("Token kosong")
 
-        // Tahap 1: evaluasi perkalian dan pembagian
         val addSubList = mutableListOf<String>()
-        var i = 0
         var acc = tokens[0].toLong()
-        i = 1
+        var i = 1
         while (i < tokens.size) {
             val op = tokens[i]
             val rhs = tokens[i + 1].toLong()
@@ -87,7 +136,6 @@ object MiniCalculator {
         }
         addSubList.add(acc.toString())
 
-        // Tahap 2: evaluasi penjumlahan dan pengurangan
         var total = addSubList[0].toLong()
         var j = 1
         while (j < addSubList.size) {

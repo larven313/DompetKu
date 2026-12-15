@@ -1,8 +1,13 @@
 package com.sakulokal.app.domain.usecase
 
 import com.sakulokal.app.domain.calculator.AccountingRules
+import com.sakulokal.app.domain.calculator.RecurringScheduleCalculator
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.model.Category
+import com.sakulokal.app.domain.model.CustomIntervalUnit
 import com.sakulokal.app.domain.model.HomeUiState
+import com.sakulokal.app.domain.model.RecurrenceFrequency
+import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.model.TransactionFilter
 import com.sakulokal.app.domain.model.TransactionType
@@ -19,9 +24,21 @@ class ObserveHomeSummaryUseCase @Inject constructor(
         repository.observePreferences(),
         repository.observeWallets(),
         repository.observeCategories(),
+        repository.observeRecurringRules(),
         repository.observePostedTransactions(),
         repository.observeDraftCount()
-    ) { prefs, wallets, categories, posted, draftCount ->
+    ) { values ->
+        val prefs = values[0] as com.sakulokal.app.domain.model.AppPreferences
+        @Suppress("UNCHECKED_CAST")
+        val wallets = values[1] as List<com.sakulokal.app.domain.model.Wallet>
+        @Suppress("UNCHECKED_CAST")
+        val categories = values[2] as List<Category>
+        @Suppress("UNCHECKED_CAST")
+        val recurringRules = values[3] as List<RecurringRule>
+        @Suppress("UNCHECKED_CAST")
+        val posted = values[4] as List<TransactionWithDetails>
+        val draftCount = values[5] as Int
+
         val (startMillis, endMillis) = IndonesianFormatters.currentCycleBounds(prefs.cycleStartDay)
         val summary = AccountingRules.calculateCashflowSummary(
             transactions = posted.map { it.transaction },
@@ -34,16 +51,28 @@ class ObserveHomeSummaryUseCase @Inject constructor(
             summary = summary,
             wallets = wallets,
             categories = categories,
+            recurringRules = recurringRules,
             recentTransactions = posted.take(8),
+            allPostedTransactions = posted,
             draftCount = draftCount
         )
     }
 }
 
+data class RecurringInputConfig(
+    val title: String,
+    val frequency: RecurrenceFrequency,
+    val customIntervalValue: Int = 1,
+    val customIntervalUnit: CustomIntervalUnit = CustomIntervalUnit.MONTHS
+)
+
 class RecordTransactionUseCase @Inject constructor(
     private val repository: FinanceRepository
 ) {
-    suspend operator fun invoke(transaction: Transaction): Result<Long> = runCatching {
+    suspend operator fun invoke(
+        transaction: Transaction,
+        recurringConfig: RecurringInputConfig? = null
+    ): Result<Long> = runCatching {
         require(transaction.amountIdr > 0L) { "Nominal transaksi harus lebih dari Rp0" }
         AccountingRules.validateSplits(transaction.amountIdr, transaction.splits)
 
@@ -59,14 +88,51 @@ class RecordTransactionUseCase @Inject constructor(
         if (!transaction.receiptCode.isNullOrBlank()) {
             val duplicate = repository.findByReceiptCode(transaction.receiptCode)
             if (duplicate != null && duplicate.id != transaction.id) {
-                // Simpan sebagai draft agar user bisa meninjau duplikat
                 return@runCatching repository.recordTransaction(
                     transaction.copy(isDraft = true, isVerified = false)
                 )
             }
         }
 
-        repository.recordTransaction(transaction)
+        val savedId = repository.recordTransaction(transaction)
+
+        if (recurringConfig != null && transaction.id == 0L) {
+            val nextDue = RecurringScheduleCalculator.computeNextOccurrence(
+                fromEpochMillis = transaction.occurredAt,
+                frequency = recurringConfig.frequency,
+                customIntervalValue = recurringConfig.customIntervalValue,
+                customIntervalUnit = recurringConfig.customIntervalUnit
+            )
+            repository.saveRecurringRule(
+                RecurringRule(
+                    title = recurringConfig.title.ifBlank { transaction.merchantName.ifBlank { "Transaksi Berulang" } },
+                    type = transaction.type,
+                    amountIdr = transaction.amountIdr,
+                    interestOrFeeIdr = transaction.interestOrFeeIdr,
+                    walletId = transaction.sourceWalletId,
+                    destinationWalletId = transaction.destinationWalletId,
+                    categoryId = transaction.categoryId,
+                    subCategoryId = transaction.subCategoryId,
+                    frequency = recurringConfig.frequency,
+                    customIntervalValue = recurringConfig.customIntervalValue,
+                    customIntervalUnit = recurringConfig.customIntervalUnit,
+                    nextDueAt = nextDue,
+                    autoCreateTransaction = true,
+                    note = transaction.note
+                )
+            )
+        }
+
+        savedId
+    }
+}
+
+class SaveCustomCategoryUseCase @Inject constructor(
+    private val repository: FinanceRepository
+) {
+    suspend operator fun invoke(category: Category): Result<Long> = runCatching {
+        require(category.name.trim().isNotEmpty()) { "Nama kategori wajib diisi" }
+        repository.saveCustomCategory(category.copy(name = category.name.trim()))
     }
 }
 

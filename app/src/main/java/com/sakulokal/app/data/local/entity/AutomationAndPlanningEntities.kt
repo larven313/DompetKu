@@ -5,6 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.sakulokal.app.domain.model.BudgetBucket
+import com.sakulokal.app.domain.model.CustomIntervalUnit
 import com.sakulokal.app.domain.model.DebtDirection
 import com.sakulokal.app.domain.model.NotificationMode
 import com.sakulokal.app.domain.model.RecurrenceFrequency
@@ -167,12 +168,18 @@ data class RecurringBillEntity(
     val title: String,
     val type: TransactionType,
     val amountIdr: Long,
+    val interestOrFeeIdr: Long = 0L,
     val walletId: Long,
+    val destinationWalletId: Long? = null,
     val categoryId: Long? = null,
+    val subCategoryId: Long? = null,
     val frequency: RecurrenceFrequency,
+    val customIntervalValue: Int = 1,
+    val customIntervalUnit: CustomIntervalUnit = CustomIntervalUnit.MONTHS,
     val nextDueAt: Long,
     val reminderDaysBefore: Int = 2,
-    val autoCreateTransaction: Boolean = false,
+    val autoCreateTransaction: Boolean = true,
+    val note: String = "",
     val isActive: Boolean = true
 )
 

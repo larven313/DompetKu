@@ -1,4 +1,9 @@
-import { Transaction, Wallet } from '../types/finance';
+import {
+  CustomIntervalUnit,
+  RecurrenceFrequency,
+  Transaction,
+  Wallet,
+} from '../types/finance';
 
 const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
@@ -18,7 +23,66 @@ export function formatDateId(epochMillis: number): string {
   return `${dd} ${mmm} ${yyyy}`;
 }
 
-export function evaluateMiniCalculator(expression: string): { ok: true; value: number } | { ok: false; error: string } {
+export function toDateInputValue(epochMillis: number): string {
+  const d = new Date(epochMillis);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function fromDateInputValue(dateStr: string): number {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return Date.now();
+  return new Date(y, m - 1, d, 12, 0, 0, 0).getTime();
+}
+
+export function formatRupiahWithDotSpace(amountIdr: number): string {
+  const abs = Math.abs(Math.trunc(amountIdr));
+  const formatted = abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return amountIdr < 0 ? `-Rp. ${formatted}` : `Rp. ${formatted}`;
+}
+
+export function formatLiveExpressionDisplay(expression: string): string {
+  const cleaned = expression
+    .replace(/\./g, '')
+    .replace(/,/g, '')
+    .replace(/\*/g, '×')
+    .replace(/x/gi, '×')
+    .replace(/\//g, '÷')
+    .replace(/\s+/g, '');
+
+  if (!cleaned) return 'Rp. 0';
+
+  let out = '';
+  let numBuf = '';
+
+  const flush = () => {
+    if (!numBuf) return;
+    const parsed = Number(numBuf);
+    if (Number.isFinite(parsed)) {
+      out += formatRupiahWithDotSpace(parsed);
+    } else {
+      out += `Rp. ${numBuf}`;
+    }
+    numBuf = '';
+  };
+
+  for (const ch of cleaned) {
+    if (/\d/.test(ch)) {
+      numBuf += ch;
+    } else if (['+', '-', '×', '÷'].includes(ch)) {
+      flush();
+      out += ` ${ch} `;
+    }
+  }
+  flush();
+  return out.trim() || 'Rp. 0';
+}
+
+export function evaluateMiniCalculator(
+  expression: string
+): { ok: true; value: number } | { ok: false; error: string } {
   const cleaned = expression
     .replace(/\./g, '')
     .replace(/,/g, '')
@@ -30,7 +94,7 @@ export function evaluateMiniCalculator(expression: string): { ok: true; value: n
 
   if (!cleaned) return { ok: false, error: 'Ekspresi kosong' };
   if (!/^-?\d+([+\-*/]\d+)*$/.test(cleaned)) {
-    return { ok: false, error: 'Gunakan angka dan operator +, -, *, /' };
+    return { ok: false, error: 'Gunakan angka dan operator +, -, ×, ÷' };
   }
 
   const tokens: string[] = [];
@@ -76,6 +140,37 @@ export function evaluateMiniCalculator(expression: string): { ok: true; value: n
     return { ok: false, error: 'Nominal hasil harus bilangan bulat positif' };
   }
   return { ok: true, value: total };
+}
+
+export function computeNextOccurrence(
+  fromEpochMillis: number,
+  frequency: RecurrenceFrequency,
+  customIntervalValue = 1,
+  customIntervalUnit: CustomIntervalUnit = 'MONTHS'
+): number {
+  const safeVal = Math.max(1, Math.trunc(customIntervalValue));
+  const d = new Date(fromEpochMillis);
+  switch (frequency) {
+    case 'DAILY':
+      d.setDate(d.getDate() + 1);
+      break;
+    case 'WEEKLY':
+      d.setDate(d.getDate() + 7);
+      break;
+    case 'MONTHLY':
+      d.setMonth(d.getMonth() + 1);
+      break;
+    case 'YEARLY':
+      d.setFullYear(d.getFullYear() + 1);
+      break;
+    case 'CUSTOM':
+      if (customIntervalUnit === 'DAYS') d.setDate(d.getDate() + safeVal);
+      if (customIntervalUnit === 'WEEKS') d.setDate(d.getDate() + safeVal * 7);
+      if (customIntervalUnit === 'MONTHS') d.setMonth(d.getMonth() + safeVal);
+      if (customIntervalUnit === 'YEARS') d.setFullYear(d.getFullYear() + safeVal);
+      break;
+  }
+  return d.getTime();
 }
 
 export function calculateWalletDeltas(tx: Transaction): Array<{ walletId: number; deltaIdr: number }> {

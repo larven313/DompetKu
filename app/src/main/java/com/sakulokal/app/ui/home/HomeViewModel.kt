@@ -2,12 +2,15 @@ package com.sakulokal.app.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.HomeUiState
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.repository.FinanceRepository
 import com.sakulokal.app.domain.usecase.ObserveHomeSummaryUseCase
 import com.sakulokal.app.domain.usecase.RecordTransactionUseCase
+import com.sakulokal.app.domain.usecase.RecurringInputConfig
 import com.sakulokal.app.domain.usecase.RestoreTransactionUseCase
+import com.sakulokal.app.domain.usecase.SaveCustomCategoryUseCase
 import com.sakulokal.app.domain.usecase.SoftDeleteTransactionUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -28,6 +31,7 @@ class HomeViewModel @Inject constructor(
     observeHomeSummaryUseCase: ObserveHomeSummaryUseCase,
     private val repository: FinanceRepository,
     private val recordTransactionUseCase: RecordTransactionUseCase,
+    private val saveCustomCategoryUseCase: SaveCustomCategoryUseCase,
     private val softDeleteTransactionUseCase: SoftDeleteTransactionUseCase,
     private val restoreTransactionUseCase: RestoreTransactionUseCase
 ) : ViewModel() {
@@ -41,6 +45,15 @@ class HomeViewModel @Inject constructor(
 
     private val _events = MutableSharedFlow<HomeEvent>()
     val events = _events.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            val processed = repository.processDueRecurringRules()
+            if (processed > 0) {
+                _events.emit(HomeEvent.ShowMessage("$processed transaksi berulang jatuh tempo dicatat otomatis"))
+            }
+        }
+    }
 
     fun completeOnboarding(cycleStartDay: Int, enableAppLock: Boolean, loadSampleData: Boolean) {
         viewModelScope.launch {
@@ -59,15 +72,59 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { repository.toggleHideBalances() }
     }
 
-    fun saveTransaction(transaction: Transaction) {
+    fun saveTransaction(transaction: Transaction, recurringConfig: RecurringInputConfig? = null) {
         viewModelScope.launch {
-            recordTransactionUseCase(transaction)
+            val isEdit = transaction.id != 0L
+            recordTransactionUseCase(transaction, recurringConfig)
                 .onSuccess {
-                    _events.emit(HomeEvent.ShowMessage("Transaksi tersimpan"))
+                    val msg = when {
+                        isEdit -> "Perubahan transaksi disimpan"
+                        recurringConfig != null -> "Transaksi & jadwal berulang tersimpan"
+                        else -> "Transaksi tersimpan"
+                    }
+                    _events.emit(HomeEvent.ShowMessage(msg))
                 }
                 .onFailure { err ->
                     _events.emit(HomeEvent.ShowMessage(err.message ?: "Gagal menyimpan transaksi"))
                 }
+        }
+    }
+
+    fun saveCustomCategory(category: Category, onSaved: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            saveCustomCategoryUseCase(category)
+                .onSuccess { newId ->
+                    _events.emit(HomeEvent.ShowMessage("Kategori \"${category.name.trim()}\" ditambahkan"))
+                    onSaved(newId)
+                }
+                .onFailure { err ->
+                    _events.emit(HomeEvent.ShowMessage(err.message ?: "Gagal menambah kategori"))
+                }
+        }
+    }
+
+    fun toggleRecurringRuleActive(ruleId: Long, active: Boolean) {
+        viewModelScope.launch {
+            repository.toggleRecurringRuleActive(ruleId, active)
+        }
+    }
+
+    fun deleteRecurringRule(ruleId: Long) {
+        viewModelScope.launch {
+            repository.deleteRecurringRule(ruleId)
+            _events.emit(HomeEvent.ShowMessage("Jadwal transaksi berulang dihapus"))
+        }
+    }
+
+    fun runDueRecurringNow() {
+        viewModelScope.launch {
+            val count = repository.processDueRecurringRules()
+            val msg = if (count > 0) {
+                "$count transaksi berulang jatuh tempo dicatat"
+            } else {
+                "Belum ada transaksi berulang yang jatuh tempo saat ini"
+            }
+            _events.emit(HomeEvent.ShowMessage(msg))
         }
     }
 

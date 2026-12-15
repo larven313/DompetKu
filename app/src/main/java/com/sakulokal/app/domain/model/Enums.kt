@@ -44,7 +44,22 @@ enum class RecurrenceFrequency {
     DAILY,
     WEEKLY,
     MONTHLY,
-    YEARLY
+    YEARLY,
+    CUSTOM
+}
+
+enum class CustomIntervalUnit {
+    DAYS,
+    WEEKS,
+    MONTHS,
+    YEARS
+}
+
+enum class DateFilterPreset {
+    LAST_1_DAY,
+    LAST_1_WEEK,
+    LAST_1_MONTH,
+    CUSTOM
 }
 
 enum class DebtDirection {

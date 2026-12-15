@@ -4,16 +4,22 @@ import androidx.room.withTransaction
 import com.sakulokal.app.data.local.SakuLokalDatabase
 import com.sakulokal.app.data.local.entity.AppPreferenceEntity
 import com.sakulokal.app.data.local.entity.CategoryEntity
+import com.sakulokal.app.data.local.entity.RecurringBillEntity
 import com.sakulokal.app.data.local.entity.TransactionEntity
 import com.sakulokal.app.data.local.entity.WalletEntity
 import com.sakulokal.app.data.mapper.toDomain
 import com.sakulokal.app.data.mapper.toEntity
 import com.sakulokal.app.domain.calculator.AccountingRules
+import com.sakulokal.app.domain.calculator.RecurringScheduleCalculator
 import com.sakulokal.app.domain.model.AppPreferences
 import com.sakulokal.app.domain.model.BudgetBucket
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.CategoryKind
+import com.sakulokal.app.domain.model.DateFilterPreset
+import com.sakulokal.app.domain.model.ImportedTransactionEntry
 import com.sakulokal.app.domain.model.InputSource
+import com.sakulokal.app.domain.model.RecurrenceFrequency
+import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.model.TransactionFilter
 import com.sakulokal.app.domain.model.TransactionType
@@ -24,6 +30,9 @@ import com.sakulokal.app.domain.repository.FinanceRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,6 +46,7 @@ class RoomFinanceRepository @Inject constructor(
     private val walletDao = database.walletDao()
     private val categoryDao = database.categoryDao()
     private val transactionDao = database.transactionDao()
+    private val recurringBillDao = database.recurringBillDao()
 
     override fun observePreferences(): Flow<AppPreferences> =
         preferenceDao.observePreferences().map { it?.toDomain() ?: AppPreferences() }
@@ -46,6 +56,9 @@ class RoomFinanceRepository @Inject constructor(
 
     override fun observeCategories(): Flow<List<Category>> =
         categoryDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override fun observeRecurringRules(): Flow<List<RecurringRule>> =
+        recurringBillDao.observeAll().map { list -> list.map { it.toDomain() } }
 
     override fun observePostedTransactions(): Flow<List<TransactionWithDetails>> =
         combine(
@@ -81,7 +94,7 @@ class RoomFinanceRepository @Inject constructor(
                 val now = System.currentTimeMillis()
                 walletDao.insert(
                     WalletEntity(
-                        name = "Dompet Tunai",
+                        name = "Uang Cash",
                         type = WalletType.CASH,
                         balanceIdr = 0L,
                         initialBalanceIdr = 0L,
@@ -116,20 +129,69 @@ class RoomFinanceRepository @Inject constructor(
 
     override suspend fun ensureDefaultCategoriesSeeded() {
         if (categoryDao.count() > 0) return
-        val defaults = listOf(
-            CategoryEntity(name = "Makanan & Minuman", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "food", isDefault = true),
-            CategoryEntity(name = "Transportasi", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "transport", isDefault = true),
-            CategoryEntity(name = "Belanja Harian", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "groceries", isDefault = true),
-            CategoryEntity(name = "Tagihan & Utilitas", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "bills", isDefault = true),
-            CategoryEntity(name = "Kesehatan", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "health", isDefault = true),
-            CategoryEntity(name = "Hiburan & Hobi", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.WANTS, iconKey = "lifestyle", isDefault = true),
-            CategoryEntity(name = "Kopi & Nongkrong", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.WANTS, iconKey = "coffee", isDefault = true),
-            CategoryEntity(name = "Biaya Admin & Bunga", kind = CategoryKind.DEBT_FEE, budgetBucket = BudgetBucket.NEEDS, iconKey = "fee", isDefault = true),
-            CategoryEntity(name = "Gaji", kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "salary", isDefault = true),
-            CategoryEntity(name = "Bonus & Freelance", kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "bonus", isDefault = true),
-            CategoryEntity(name = "Hasil Investasi", kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "invest", isDefault = true)
+
+        // Kategori induk dengan warna bervariatif & ikon + subkategori bawaan yang umum
+        val foodId = categoryDao.insert(
+            CategoryEntity(name = "Makanan & Minuman", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "food", colorHex = 0xFFEA580CL, isDefault = true)
         )
-        categoryDao.insertAll(defaults)
+        val billsId = categoryDao.insert(
+            CategoryEntity(name = "Tagihan & Utilitas", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "bills", colorHex = 0xFF0284C7L, isDefault = true)
+        )
+        val transportId = categoryDao.insert(
+            CategoryEntity(name = "Transportasi", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "transport", colorHex = 0xFF7C3AEDL, isDefault = true)
+        )
+        val groceriesId = categoryDao.insert(
+            CategoryEntity(name = "Belanja Harian", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "groceries", colorHex = 0xFF0D9488L, isDefault = true)
+        )
+        val healthId = categoryDao.insert(
+            CategoryEntity(name = "Kesehatan", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "health", colorHex = 0xFFE11D48L, isDefault = true)
+        )
+        val lifestyleId = categoryDao.insert(
+            CategoryEntity(name = "Hiburan & Hobi", kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.WANTS, iconKey = "lifestyle", colorHex = 0xFFDB2777L, isDefault = true)
+        )
+        categoryDao.insert(
+            CategoryEntity(name = "Biaya Admin & Bunga", kind = CategoryKind.DEBT_FEE, budgetBucket = BudgetBucket.NEEDS, iconKey = "fee", colorHex = 0xFF64748BL, isDefault = true)
+        )
+
+        val salaryId = categoryDao.insert(
+            CategoryEntity(name = "Gaji", kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "salary", colorHex = 0xFF047857L, isDefault = true)
+        )
+        val bonusId = categoryDao.insert(
+            CategoryEntity(name = "Bonus & Freelance", kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "bonus", colorHex = 0xFF059669L, isDefault = true)
+        )
+        val investId = categoryDao.insert(
+            CategoryEntity(name = "Hasil Investasi", kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "invest", colorHex = 0xFF2563EBL, isDefault = true)
+        )
+        categoryDao.insert(
+            CategoryEntity(name = "Hadiah & Cashback", kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "gift", colorHex = 0xFFD97706L, isDefault = true)
+        )
+
+        val subCategories = listOf(
+            CategoryEntity(name = "Makan Harian", parentId = foodId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "food", colorHex = 0xFFEA580CL, isDefault = true),
+            CategoryEntity(name = "Kopi & Camilan", parentId = foodId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.WANTS, iconKey = "coffee", colorHex = 0xFFEA580CL, isDefault = true),
+            CategoryEntity(name = "Listrik", parentId = billsId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "bolt", colorHex = 0xFF0284C7L, isDefault = true),
+            CategoryEntity(name = "Sewa Rumah / Kos", parentId = billsId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "home", colorHex = 0xFF0284C7L, isDefault = true),
+            CategoryEntity(name = "Internet & Pulsa", parentId = billsId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "wifi", colorHex = 0xFF0284C7L, isDefault = true),
+            CategoryEntity(name = "Bensin", parentId = transportId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "transport", colorHex = 0xFF7C3AEDL, isDefault = true),
+            CategoryEntity(name = "Ojek & Taksi Online", parentId = transportId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "transport", colorHex = 0xFF7C3AEDL, isDefault = true),
+            CategoryEntity(name = "Minimarket", parentId = groceriesId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "groceries", colorHex = 0xFF0D9488L, isDefault = true),
+            CategoryEntity(name = "Obat & Klinik", parentId = healthId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.NEEDS, iconKey = "health", colorHex = 0xFFE11D48L, isDefault = true),
+            CategoryEntity(name = "Langganan Digital", parentId = lifestyleId, kind = CategoryKind.EXPENSE, budgetBucket = BudgetBucket.WANTS, iconKey = "lifestyle", colorHex = 0xFFDB2777L, isDefault = true),
+            CategoryEntity(name = "Gaji Pokok", parentId = salaryId, kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "salary", colorHex = 0xFF047857L, isDefault = true),
+            CategoryEntity(name = "Tunjangan", parentId = salaryId, kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "salary", colorHex = 0xFF047857L, isDefault = true),
+            CategoryEntity(name = "Proyek Lepas", parentId = bonusId, kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "bonus", colorHex = 0xFF059669L, isDefault = true),
+            CategoryEntity(name = "Dividen / Imbal Hasil", parentId = investId, kind = CategoryKind.INCOME, budgetBucket = BudgetBucket.SAVINGS, iconKey = "invest", colorHex = 0xFF2563EBL, isDefault = true)
+        )
+        categoryDao.insertAll(subCategories)
+    }
+
+    override suspend fun saveCustomCategory(category: Category): Long = database.withTransaction {
+        if (category.id == 0L) {
+            categoryDao.insert(category.copy(isDefault = false).toEntity())
+        } else {
+            categoryDao.update(category.toEntity())
+            category.id
+        }
     }
 
     override suspend fun saveWallet(wallet: Wallet): Long = database.withTransaction {
@@ -176,7 +238,6 @@ class RoomFinanceRepository @Inject constructor(
             val now = System.currentTimeMillis()
 
             if (transaction.id != 0L) {
-                // Reverse saldo transaksi sebelumnya jika sebelumnya non-draft dan tidak terhapus
                 val previous = transactionDao.getById(transaction.id)
                 if (previous != null && !previous.isDraft && previous.deletedAt == null) {
                     AccountingRules.calculateWalletDeltas(previous.toDomain()).forEach { delta ->
@@ -213,6 +274,71 @@ class RoomFinanceRepository @Inject constructor(
             }
             insertedId
         }
+
+    override suspend fun saveRecurringRule(rule: RecurringRule): Long = database.withTransaction {
+        if (rule.id == 0L) {
+            recurringBillDao.insert(rule.toEntity())
+        } else {
+            recurringBillDao.update(rule.toEntity())
+            rule.id
+        }
+    }
+
+    override suspend fun toggleRecurringRuleActive(ruleId: Long, active: Boolean) {
+        database.withTransaction {
+            val current = recurringBillDao.getById(ruleId) ?: return@withTransaction
+            recurringBillDao.update(current.copy(isActive = active))
+        }
+    }
+
+    override suspend fun deleteRecurringRule(ruleId: Long) {
+        database.withTransaction {
+            recurringBillDao.deleteById(ruleId)
+        }
+    }
+
+    override suspend fun processDueRecurringRules(nowMillis: Long): Int = database.withTransaction {
+        val dueRules = recurringBillDao.getDueRules(nowMillis)
+        var createdCount = 0
+        for (rule in dueRules) {
+            var nextDue = rule.nextDueAt
+            var safety = 0
+            while (nextDue <= nowMillis && safety < 24) {
+                val tx = Transaction(
+                    type = rule.type,
+                    amountIdr = rule.amountIdr,
+                    interestOrFeeIdr = rule.interestOrFeeIdr,
+                    sourceWalletId = rule.walletId,
+                    destinationWalletId = rule.destinationWalletId,
+                    categoryId = rule.categoryId,
+                    subCategoryId = rule.subCategoryId,
+                    occurredAt = nextDue,
+                    merchantName = rule.title,
+                    note = rule.note.ifBlank { "Otomatis dari jadwal berulang" },
+                    inputSource = InputSource.RECURRING,
+                    isDraft = !rule.autoCreateTransaction,
+                    isVerified = rule.autoCreateTransaction,
+                    recurringRuleId = rule.id
+                )
+                val insertedId = transactionDao.insert(tx.copy(createdAt = nowMillis, updatedAt = nowMillis).toEntity())
+                if (!tx.isDraft) {
+                    AccountingRules.calculateWalletDeltas(tx.copy(id = insertedId)).forEach { delta ->
+                        walletDao.adjustBalance(delta.walletId, delta.deltaIdr, nowMillis)
+                    }
+                }
+                createdCount++
+                nextDue = RecurringScheduleCalculator.computeNextOccurrence(
+                    fromEpochMillis = nextDue,
+                    frequency = rule.frequency,
+                    customIntervalValue = rule.customIntervalValue,
+                    customIntervalUnit = rule.customIntervalUnit
+                )
+                safety++
+            }
+            recurringBillDao.update(rule.copy(nextDueAt = nextDue))
+        }
+        createdCount
+    }
 
     override suspend fun confirmDraftTransaction(transactionId: Long) {
         database.withTransaction {
@@ -268,7 +394,6 @@ class RoomFinanceRepository @Inject constructor(
         val credit = requireNotNull(transactionDao.getById(creditTransactionId))
         val now = System.currentTimeMillis()
 
-        // Reverse saldo masing-masing transaksi lama jika sebelumnya ter-post
         if (!debit.isDraft && debit.deletedAt == null) {
             AccountingRules.calculateWalletDeltas(debit.toDomain()).forEach {
                 walletDao.adjustBalance(it.walletId, -it.deltaIdr, now)
@@ -307,6 +432,25 @@ class RoomFinanceRepository @Inject constructor(
         transactions: List<TransactionWithDetails>,
         filter: TransactionFilter
     ): List<TransactionWithDetails> {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val nowMillis = System.currentTimeMillis()
+
+        val (effectiveStart, effectiveEnd) = when (filter.datePreset) {
+            DateFilterPreset.LAST_1_DAY -> {
+                today.atStartOfDay(zone).toInstant().toEpochMilli() to nowMillis
+            }
+            DateFilterPreset.LAST_1_WEEK -> {
+                today.minusDays(6).atStartOfDay(zone).toInstant().toEpochMilli() to nowMillis
+            }
+            DateFilterPreset.LAST_1_MONTH -> {
+                today.minusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli() to nowMillis
+            }
+            DateFilterPreset.CUSTOM -> {
+                filter.startDateMillis to filter.endDateMillis
+            }
+        }
+
         val q = filter.query.trim().lowercase()
         return transactions.filter { item ->
             val tx = item.transaction
@@ -315,17 +459,19 @@ class RoomFinanceRepository @Inject constructor(
                 tx.note.lowercase().contains(q) ||
                 (tx.receiptCode?.lowercase()?.contains(q) == true) ||
                 (item.category?.name?.lowercase()?.contains(q) == true) ||
+                (item.subCategory?.name?.lowercase()?.contains(q) == true) ||
                 item.sourceWallet.name.lowercase().contains(q) ||
                 tx.tags.any { it.lowercase().contains(q) }
 
-            val matchesDateStart = filter.startDateMillis == null || tx.occurredAt >= filter.startDateMillis
-            val matchesDateEnd = filter.endDateMillis == null || tx.occurredAt <= filter.endDateMillis
+            val matchesDateStart = effectiveStart == null || tx.occurredAt >= effectiveStart
+            val matchesDateEnd = effectiveEnd == null || tx.occurredAt <= effectiveEnd
             val matchesType = filter.types.isEmpty() || tx.type in filter.types
             val matchesWallet = filter.walletIds.isEmpty() ||
                 tx.sourceWalletId in filter.walletIds ||
                 (tx.destinationWalletId != null && tx.destinationWalletId in filter.walletIds)
             val matchesCategory = filter.categoryIds.isEmpty() ||
                 tx.categoryId in filter.categoryIds ||
+                tx.subCategoryId in filter.categoryIds ||
                 tx.splits.any { it.categoryId in filter.categoryIds }
             val matchesTag = filter.tag.isNullOrBlank() || tx.tags.any { it.equals(filter.tag, ignoreCase = true) }
             val matchesMin = filter.minAmountIdr == null || tx.amountIdr >= filter.minAmountIdr
@@ -339,6 +485,139 @@ class RoomFinanceRepository @Inject constructor(
         }
     }
 
+    override suspend fun importTransactions(entries: List<ImportedTransactionEntry>): Int =
+        database.withTransaction {
+            if (entries.isEmpty()) return@withTransaction 0
+            ensureDefaultCategoriesSeeded()
+            val now = System.currentTimeMillis()
+
+            val walletsByName = walletDao.getAllWallets()
+                .associateBy { it.name.trim().lowercase() }
+                .toMutableMap()
+
+            suspend fun getOrCreateWallet(rawName: String): WalletEntity {
+                val clean = rawName.trim().ifBlank { "Uang Cash" }
+                val key = clean.lowercase()
+                walletsByName[key]?.let { return it }
+
+                val inferredType = when {
+                    key.contains("cash") || key.contains("tunai") -> WalletType.CASH
+                    key.contains("ovo") || key.contains("gopay") || key.contains("dana") ||
+                        key.contains("shopee") || key.contains("linkaja") -> WalletType.EWALLET
+                    key.contains("kredit") || key.contains("credit") -> WalletType.CREDIT_CARD
+                    else -> WalletType.BANK
+                }
+                val newId = walletDao.insert(
+                    WalletEntity(
+                        name = clean,
+                        type = inferredType,
+                        balanceIdr = 0L,
+                        initialBalanceIdr = 0L,
+                        iconKey = inferredType.name.lowercase(),
+                        sortOrder = walletsByName.size,
+                        updatedAt = now
+                    )
+                )
+                val inserted = requireNotNull(walletDao.getWalletById(newId))
+                walletsByName[key] = inserted
+                return inserted
+            }
+
+            val allCategories = categoryDao.getAll().toMutableList()
+
+            suspend fun getOrCreateCategory(
+                rawName: String?,
+                kind: CategoryKind,
+                parentId: Long? = null
+            ): CategoryEntity? {
+                val clean = rawName?.trim().orEmpty()
+                if (clean.isEmpty()) return null
+                val found = allCategories.firstOrNull {
+                    it.name.equals(clean, ignoreCase = true) &&
+                        it.kind == kind &&
+                        (parentId == null || it.parentId == parentId)
+                }
+                if (found != null) return found
+
+                val newId = categoryDao.insert(
+                    CategoryEntity(
+                        name = clean,
+                        parentId = parentId,
+                        kind = kind,
+                        iconKey = if (kind == CategoryKind.INCOME) "salary" else "category",
+                        colorHex = if (kind == CategoryKind.INCOME) 0xFF047857L else 0xFF0284C7L,
+                        isDefault = false
+                    )
+                )
+                val entity = requireNotNull(categoryDao.getById(newId))
+                allCategories.add(entity)
+                return entity
+            }
+
+            var importedCount = 0
+            for (entry in entries) {
+                if (entry.amountIdr <= 0L && entry.type != TransactionType.ADJUSTMENT) continue
+                val sourceWallet = getOrCreateWallet(entry.sourceWalletName)
+                val destWallet = if (entry.type == TransactionType.TRANSFER && !entry.destinationWalletName.isNullOrBlank()) {
+                    val dw = getOrCreateWallet(entry.destinationWalletName)
+                    if (dw.id == sourceWallet.id) null else dw
+                } else null
+
+                val effectiveType = if (entry.type == TransactionType.TRANSFER && destWallet == null) {
+                    TransactionType.EXPENSE
+                } else {
+                    entry.type
+                }
+
+                val catKind = if (effectiveType == TransactionType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE
+                val parentCat = if (effectiveType == TransactionType.TRANSFER || effectiveType == TransactionType.ADJUSTMENT) {
+                    null
+                } else {
+                    getOrCreateCategory(entry.categoryName, catKind, parentId = null)
+                        ?: allCategories.firstOrNull { it.parentId == null && it.kind == catKind }
+                }
+                val subCat = if (parentCat != null && !entry.subCategoryName.isNullOrBlank()) {
+                    getOrCreateCategory(entry.subCategoryName, catKind, parentId = parentCat.id)
+                } else {
+                    null
+                }
+
+                val tx = Transaction(
+                    type = effectiveType,
+                    amountIdr = entry.amountIdr,
+                    interestOrFeeIdr = entry.feeIdr,
+                    sourceWalletId = sourceWallet.id,
+                    destinationWalletId = destWallet?.id,
+                    categoryId = parentCat?.id,
+                    subCategoryId = subCat?.id,
+                    occurredAt = entry.occurredAt,
+                    merchantName = entry.merchantName.trim(),
+                    note = entry.note.trim(),
+                    receiptCode = entry.receiptCode?.trim()?.ifBlank { null },
+                    inputSource = InputSource.MANUAL,
+                    isDraft = false,
+                    isVerified = true
+                )
+                transactionDao.insert(tx.copy(createdAt = now, updatedAt = now).toEntity())
+                AccountingRules.calculateWalletDeltas(tx).forEach { delta ->
+                    walletDao.adjustBalance(delta.walletId, delta.deltaIdr, now)
+                }
+                importedCount++
+            }
+
+            val prefs = preferenceDao.getPreferences() ?: AppPreferenceEntity()
+            if (!prefs.onboardingCompleted || prefs.defaultWalletId == null) {
+                val firstWallet = walletDao.getAllWallets().firstOrNull()
+                preferenceDao.upsert(
+                    prefs.copy(
+                        onboardingCompleted = true,
+                        defaultWalletId = prefs.defaultWalletId ?: firstWallet?.id
+                    )
+                )
+            }
+            importedCount
+        }
+
     override suspend fun loadSampleSeedData() {
         database.withTransaction {
             clearAllDataInternal()
@@ -347,19 +626,19 @@ class RoomFinanceRepository @Inject constructor(
             val day = 24 * 60 * 60 * 1000L
 
             val cashId = walletDao.insert(
-                WalletEntity(name = "Dompet Tunai", type = WalletType.CASH, balanceIdr = 650_000L, initialBalanceIdr = 650_000L, iconKey = "cash", sortOrder = 0, updatedAt = now)
+                WalletEntity(name = "Uang Cash", type = WalletType.CASH, balanceIdr = 650_000L, initialBalanceIdr = 650_000L, iconKey = "cash", sortOrder = 0, updatedAt = now)
             )
-            val bankId = walletDao.insert(
-                WalletEntity(name = "BCA Tahapan", type = WalletType.BANK, balanceIdr = 14_250_000L, initialBalanceIdr = 14_250_000L, accountLabel = "•••• 4812", iconKey = "bank", sortOrder = 1, updatedAt = now)
+            val bsiId = walletDao.insert(
+                WalletEntity(name = "Bank BSI", type = WalletType.BANK, balanceIdr = 14_250_000L, initialBalanceIdr = 14_250_000L, accountLabel = "•••• 4812", iconKey = "bank", sortOrder = 1, updatedAt = now)
             )
-            val ewalletId = walletDao.insert(
+            val gopayId = walletDao.insert(
                 WalletEntity(name = "GoPay", type = WalletType.EWALLET, balanceIdr = 840_000L, initialBalanceIdr = 840_000L, iconKey = "ewallet", sortOrder = 2, updatedAt = now)
             )
-            val ccId = walletDao.insert(
-                WalletEntity(name = "Kartu Kredit Mandiri", type = WalletType.CREDIT_CARD, balanceIdr = -1_450_000L, initialBalanceIdr = -1_450_000L, creditLimitIdr = 15_000_000L, billingCycleDay = 20, dueDay = 5, iconKey = "credit_card", sortOrder = 3, updatedAt = now)
+            val ovoId = walletDao.insert(
+                WalletEntity(name = "OVO", type = WalletType.EWALLET, balanceIdr = 425_000L, initialBalanceIdr = 425_000L, iconKey = "ewallet", sortOrder = 3, updatedAt = now)
             )
-            val invId = walletDao.insert(
-                WalletEntity(name = "Reksa Dana Pasar Uang", type = WalletType.INVESTMENT, balanceIdr = 25_000_000L, initialBalanceIdr = 25_000_000L, iconKey = "investment", sortOrder = 4, updatedAt = now)
+            val shopeeId = walletDao.insert(
+                WalletEntity(name = "ShopeePay", type = WalletType.EWALLET, balanceIdr = 310_000L, initialBalanceIdr = 310_000L, iconKey = "ewallet", sortOrder = 4, updatedAt = now)
             )
 
             val cats = categoryDao.getAll().associateBy { it.name }
@@ -368,8 +647,9 @@ class RoomFinanceRepository @Inject constructor(
                 Transaction(
                     type = TransactionType.INCOME,
                     amountIdr = 12_500_000L,
-                    sourceWalletId = bankId,
+                    sourceWalletId = bsiId,
                     categoryId = cats["Gaji"]?.id,
+                    subCategoryId = cats["Gaji Pokok"]?.id,
                     occurredAt = now - 5 * day,
                     merchantName = "Gaji Bulanan",
                     note = "Gaji periode berjalan",
@@ -378,17 +658,29 @@ class RoomFinanceRepository @Inject constructor(
                 Transaction(
                     type = TransactionType.TRANSFER,
                     amountIdr = 1_000_000L,
-                    sourceWalletId = bankId,
-                    destinationWalletId = ewalletId,
+                    interestOrFeeIdr = 2_500L,
+                    sourceWalletId = bsiId,
+                    destinationWalletId = gopayId,
                     occurredAt = now - 4 * day,
                     merchantName = "Top Up GoPay",
-                    note = "Saldo harian transportasi & makan"
+                    note = "Biaya admin top up Rp2.500"
+                ),
+                Transaction(
+                    type = TransactionType.EXPENSE,
+                    amountIdr = 485_000L,
+                    sourceWalletId = ovoId,
+                    categoryId = cats["Tagihan & Utilitas"]?.id,
+                    subCategoryId = cats["Listrik"]?.id,
+                    occurredAt = now - 3 * day,
+                    merchantName = "Token Listrik PLN",
+                    note = "Tagihan listrik bulanan"
                 ),
                 Transaction(
                     type = TransactionType.EXPENSE,
                     amountIdr = 245_000L,
-                    sourceWalletId = ewalletId,
+                    sourceWalletId = shopeeId,
                     categoryId = cats["Belanja Harian"]?.id,
+                    subCategoryId = cats["Minimarket"]?.id,
                     occurredAt = now - 2 * day,
                     merchantName = "Alfamart Kemang",
                     note = "Kebutuhan rumah tangga & snack",
@@ -401,21 +693,10 @@ class RoomFinanceRepository @Inject constructor(
                     amountIdr = 68_000L,
                     sourceWalletId = cashId,
                     categoryId = cats["Makanan & Minuman"]?.id,
+                    subCategoryId = cats["Makan Harian"]?.id,
                     occurredAt = now - day,
                     merchantName = "Warteg Bahari",
                     note = "Makan siang & es teh"
-                ),
-                Transaction(
-                    type = TransactionType.EXPENSE,
-                    amountIdr = 450_000L,
-                    sourceWalletId = ccId,
-                    categoryId = cats["Tagihan & Utilitas"]?.id,
-                    occurredAt = now - 6 * 3600_000L,
-                    merchantName = "Biznet Home",
-                    note = "Draft tagihan otomatis menunggu konfirmasi",
-                    inputSource = InputSource.NOTIFICATION,
-                    isDraft = true,
-                    isVerified = false
                 )
             )
 
@@ -423,15 +704,40 @@ class RoomFinanceRepository @Inject constructor(
                 transactionDao.insert(tx.copy(createdAt = now, updatedAt = now).toEntity())
             }
 
+            recurringBillDao.insert(
+                RecurringBillEntity(
+                    title = "Gaji Bulanan",
+                    type = TransactionType.INCOME,
+                    amountIdr = 12_500_000L,
+                    walletId = bsiId,
+                    categoryId = cats["Gaji"]?.id,
+                    subCategoryId = cats["Gaji Pokok"]?.id,
+                    frequency = RecurrenceFrequency.MONTHLY,
+                    nextDueAt = now + 25 * day,
+                    note = "Pemasukan gaji tetap"
+                )
+            )
+            recurringBillDao.insert(
+                RecurringBillEntity(
+                    title = "Sewa Rumah",
+                    type = TransactionType.EXPENSE,
+                    amountIdr = 2_500_000L,
+                    walletId = bsiId,
+                    categoryId = cats["Tagihan & Utilitas"]?.id,
+                    subCategoryId = cats["Sewa Rumah / Kos"]?.id,
+                    frequency = RecurrenceFrequency.MONTHLY,
+                    nextDueAt = now + 10 * day,
+                    note = "Tagihan sewa bulanan"
+                )
+            )
+
             val prefs = preferenceDao.getPreferences() ?: AppPreferenceEntity()
             preferenceDao.upsert(
                 prefs.copy(
                     onboardingCompleted = true,
-                    defaultWalletId = bankId
+                    defaultWalletId = bsiId
                 )
             )
-            // Pastikan wallet investasi ikut terhitung tanpa transaksi
-            walletDao.getWalletById(invId)
         }
     }
 
@@ -442,7 +748,7 @@ class RoomFinanceRepository @Inject constructor(
             val now = System.currentTimeMillis()
             val cashId = walletDao.insert(
                 WalletEntity(
-                    name = "Dompet Tunai",
+                    name = "Uang Cash",
                     type = WalletType.CASH,
                     balanceIdr = 0L,
                     initialBalanceIdr = 0L,
@@ -457,6 +763,7 @@ class RoomFinanceRepository @Inject constructor(
     }
 
     private suspend fun clearAllDataInternal() {
+        recurringBillDao.deleteAll()
         transactionDao.deleteAll()
         walletDao.deleteAll()
     }

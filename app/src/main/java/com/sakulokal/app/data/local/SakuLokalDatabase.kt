@@ -14,6 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.sakulokal.app.data.local.dao.AutomationDao
 import com.sakulokal.app.data.local.dao.CategoryDao
 import com.sakulokal.app.data.local.dao.PreferenceDao
+import com.sakulokal.app.data.local.dao.RecurringBillDao
 import com.sakulokal.app.data.local.dao.TransactionDao
 import com.sakulokal.app.data.local.dao.WalletDao
 import com.sakulokal.app.data.local.entity.AppPreferenceEntity
@@ -55,7 +56,7 @@ import javax.crypto.spec.GCMParameterSpec
         DebtEntity::class,
         DebtPaymentEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(RoomConverters::class)
@@ -65,6 +66,7 @@ abstract class SakuLokalDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
     abstract fun transactionDao(): TransactionDao
     abstract fun automationDao(): AutomationDao
+    abstract fun recurringBillDao(): RecurringBillDao
 
     companion object {
         const val DATABASE_NAME = "sakulokal_encrypted.db"
@@ -81,6 +83,22 @@ abstract class SakuLokalDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migrasi v2 -> v3: warna kategori, referensi transaksi berulang, serta interval custom pada recurring_bills.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN colorHex INTEGER NOT NULL DEFAULT 4278483031")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN recurringRuleId INTEGER")
+                db.execSQL("ALTER TABLE recurring_bills ADD COLUMN interestOrFeeIdr INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE recurring_bills ADD COLUMN destinationWalletId INTEGER")
+                db.execSQL("ALTER TABLE recurring_bills ADD COLUMN subCategoryId INTEGER")
+                db.execSQL("ALTER TABLE recurring_bills ADD COLUMN customIntervalValue INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE recurring_bills ADD COLUMN customIntervalUnit TEXT NOT NULL DEFAULT 'MONTHS'")
+                db.execSQL("ALTER TABLE recurring_bills ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun create(context: Context, passphraseBytes: ByteArray): SakuLokalDatabase {
             System.loadLibrary("sqlcipher")
             val factory = SupportOpenHelperFactory(passphraseBytes)
@@ -90,7 +108,7 @@ abstract class SakuLokalDatabase : RoomDatabase() {
                 DATABASE_NAME
             )
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
     }

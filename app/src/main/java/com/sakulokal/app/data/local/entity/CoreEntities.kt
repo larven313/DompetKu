@@ -70,6 +70,7 @@ data class CategoryEntity(
     val kind: CategoryKind,
     val budgetBucket: BudgetBucket = BudgetBucket.NEEDS,
     val iconKey: String = "category",
+    val colorHex: Long = 0xFF047857L,
     val isDefault: Boolean = false
 )
 
@@ -136,6 +137,7 @@ data class TransactionEntity(
     val exchangeRateIdrPerUnit: Long? = null,
     val linkedTransferGroupId: String? = null,
     val debtId: Long? = null,
+    val recurringRuleId: Long? = null,
     val deletedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

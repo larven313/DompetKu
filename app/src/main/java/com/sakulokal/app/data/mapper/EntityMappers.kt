@@ -3,11 +3,13 @@ package com.sakulokal.app.data.mapper
 import com.sakulokal.app.data.local.dao.TransactionRelation
 import com.sakulokal.app.data.local.entity.AppPreferenceEntity
 import com.sakulokal.app.data.local.entity.CategoryEntity
+import com.sakulokal.app.data.local.entity.RecurringBillEntity
 import com.sakulokal.app.data.local.entity.TransactionEntity
 import com.sakulokal.app.data.local.entity.TransactionSplitEntity
 import com.sakulokal.app.data.local.entity.WalletEntity
 import com.sakulokal.app.domain.model.AppPreferences
 import com.sakulokal.app.domain.model.Category
+import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.SplitWithCategory
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.model.TransactionSplit
@@ -80,7 +82,59 @@ fun CategoryEntity.toDomain(): Category = Category(
     kind = kind,
     budgetBucket = budgetBucket,
     iconKey = iconKey,
+    colorHex = colorHex,
     isDefault = isDefault
+)
+
+fun Category.toEntity(): CategoryEntity = CategoryEntity(
+    id = id,
+    name = name,
+    parentId = parentId,
+    kind = kind,
+    budgetBucket = budgetBucket,
+    iconKey = iconKey,
+    colorHex = colorHex,
+    isDefault = isDefault
+)
+
+fun RecurringBillEntity.toDomain(): RecurringRule = RecurringRule(
+    id = id,
+    title = title,
+    type = type,
+    amountIdr = amountIdr,
+    interestOrFeeIdr = interestOrFeeIdr,
+    walletId = walletId,
+    destinationWalletId = destinationWalletId,
+    categoryId = categoryId,
+    subCategoryId = subCategoryId,
+    frequency = frequency,
+    customIntervalValue = customIntervalValue,
+    customIntervalUnit = customIntervalUnit,
+    nextDueAt = nextDueAt,
+    reminderDaysBefore = reminderDaysBefore,
+    autoCreateTransaction = autoCreateTransaction,
+    note = note,
+    isActive = isActive
+)
+
+fun RecurringRule.toEntity(): RecurringBillEntity = RecurringBillEntity(
+    id = id,
+    title = title,
+    type = type,
+    amountIdr = amountIdr,
+    interestOrFeeIdr = interestOrFeeIdr,
+    walletId = walletId,
+    destinationWalletId = destinationWalletId,
+    categoryId = categoryId,
+    subCategoryId = subCategoryId,
+    frequency = frequency,
+    customIntervalValue = customIntervalValue,
+    customIntervalUnit = customIntervalUnit,
+    nextDueAt = nextDueAt,
+    reminderDaysBefore = reminderDaysBefore,
+    autoCreateTransaction = autoCreateTransaction,
+    note = note,
+    isActive = isActive
 )
 
 fun TransactionSplitEntity.toDomain(): TransactionSplit = TransactionSplit(
@@ -124,6 +178,7 @@ fun TransactionEntity.toDomain(splits: List<TransactionSplit> = emptyList()): Tr
     exchangeRateIdrPerUnit = exchangeRateIdrPerUnit,
     linkedTransferGroupId = linkedTransferGroupId,
     debtId = debtId,
+    recurringRuleId = recurringRuleId,
     splits = splits,
     deletedAt = deletedAt,
     createdAt = createdAt,
@@ -153,6 +208,7 @@ fun Transaction.toEntity(): TransactionEntity = TransactionEntity(
     exchangeRateIdrPerUnit = exchangeRateIdrPerUnit,
     linkedTransferGroupId = linkedTransferGroupId,
     debtId = debtId,
+    recurringRuleId = recurringRuleId,
     deletedAt = deletedAt,
     createdAt = createdAt,
     updatedAt = updatedAt
