@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sakulokal.app.domain.calculator.BudgetCalculator
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.formatter.NominalPolarity
 import com.sakulokal.app.domain.model.BudgetAllocation
 import com.sakulokal.app.domain.model.BudgetAllocationStatus
 import com.sakulokal.app.domain.model.BudgetSettings
@@ -72,7 +73,10 @@ import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.CategoryKind
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.ui.theme.CategoryIconCatalog
+import com.sakulokal.app.ui.theme.NominalNegativeLight
+import com.sakulokal.app.ui.theme.NominalPositiveLight
 import com.sakulokal.app.ui.theme.RupiahVisualTransformation
+import com.sakulokal.app.ui.theme.nominalColorForPolarity
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -180,9 +184,9 @@ fun HomeBudgetPreviewCard(
 
             budgetSummary.items.take(3).forEach { item ->
                 val barColor = when (item.status) {
-                    BudgetAllocationStatus.MELEBIHI -> Color(0xFFBE123C)
+                    BudgetAllocationStatus.MELEBIHI -> nominalColorForPolarity(NominalPolarity.NEGATIVE)
                     BudgetAllocationStatus.HAMPIR_HABIS -> Color(0xFFD97706)
-                    else -> Color(0xFF047857)
+                    else -> nominalColorForPolarity(NominalPolarity.POSITIVE)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
@@ -305,10 +309,10 @@ fun BudgetSummaryHeaderCard(
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text("Pengeluaran", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9F1239))
                         Text(
-                            text = mask(budgetSummary.totalExpenseUsedIdr),
+                            text = if (hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(-budgetSummary.totalExpenseUsedIdr),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFBE123C),
+                            color = NominalNegativeLight,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -322,10 +326,10 @@ fun BudgetSummaryHeaderCard(
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text("Tabungan & Invest", style = MaterialTheme.typography.labelSmall, color = Color(0xFF065F46))
                         Text(
-                            text = mask(budgetSummary.totalSavedAndInvestedIdr),
+                            text = if (hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(budgetSummary.totalSavedAndInvestedIdr, showPlusSign = true),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF047857),
+                            color = NominalPositiveLight,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -450,9 +454,9 @@ fun BudgetAllocationCard(
     }
 
     val barColor = when (item.status) {
-        BudgetAllocationStatus.MELEBIHI -> Color(0xFFBE123C)
+        BudgetAllocationStatus.MELEBIHI -> nominalColorForPolarity(NominalPolarity.NEGATIVE)
         BudgetAllocationStatus.HAMPIR_HABIS -> Color(0xFFD97706)
-        BudgetAllocationStatus.TERCAPAI -> Color(0xFF047857)
+        BudgetAllocationStatus.TERCAPAI -> nominalColorForPolarity(NominalPolarity.POSITIVE)
         BudgetAllocationStatus.AMAN -> color
     }
 
@@ -562,7 +566,7 @@ fun BudgetAllocationCard(
                         else -> "Lewat ${mask(abs(item.remainingIdr))}"
                     },
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (item.remainingIdr < 0L) Color(0xFFBE123C) else MaterialTheme.colorScheme.onSurface,
+                    color = if (item.remainingIdr < 0L) nominalColorForPolarity(NominalPolarity.NEGATIVE) else MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(

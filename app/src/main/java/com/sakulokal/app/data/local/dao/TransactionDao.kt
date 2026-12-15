@@ -78,6 +78,19 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE receiptCode = :receiptCode AND deletedAt IS NULL LIMIT 1")
     suspend fun findByReceiptCode(receiptCode: String): TransactionEntity?
 
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE deletedAt IS NULL
+          AND isDraft = 0
+          AND (:startMillis IS NULL OR occurredAt >= :startMillis)
+          AND (:endMillis IS NULL OR occurredAt <= :endMillis)
+        ORDER BY occurredAt DESC, id DESC
+        """
+    )
+    fun observePostedTransactionsInRange(startMillis: Long?, endMillis: Long?): Flow<List<TransactionRelation>>
+
     @Query(
         """
         SELECT * FROM transactions
@@ -99,6 +112,15 @@ interface TransactionDao {
 
     @Query("DELETE FROM transaction_splits WHERE transactionId = :transactionId")
     suspend fun deleteSplitsForTransaction(transactionId: Long)
+
+    @Query("SELECT DISTINCT transactionId FROM transaction_splits WHERE categoryId IN (:categoryIds)")
+    suspend fun findTransactionIdsWithSplitCategories(categoryIds: List<Long>): List<Long>
+
+    @Query("DELETE FROM transaction_splits WHERE transactionId IN (:transactionIds)")
+    suspend fun deleteSplitsForTransactions(transactionIds: List<Long>)
+
+    @Query("UPDATE transaction_splits SET subCategoryId = NULL WHERE subCategoryId IN (:categoryIds)")
+    suspend fun clearSplitSubCategories(categoryIds: List<Long>)
 
     @Query("UPDATE transactions SET deletedAt = :deletedAt, updatedAt = :deletedAt WHERE id = :id")
     suspend fun softDelete(id: Long, deletedAt: Long)

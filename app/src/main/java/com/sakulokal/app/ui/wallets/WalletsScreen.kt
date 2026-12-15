@@ -1,6 +1,7 @@
 package com.sakulokal.app.ui.wallets
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,12 +13,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -25,9 +31,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,16 +47,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sakulokal.app.domain.calculator.AccountingRules
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.formatter.NominalColorFormatter
 import com.sakulokal.app.domain.model.Wallet
+import com.sakulokal.app.domain.model.WalletBrandIconResolver
 import com.sakulokal.app.domain.model.WalletType
 import com.sakulokal.app.domain.repository.FinanceRepository
 import com.sakulokal.app.domain.usecase.ReconcileWalletUseCase
+import com.sakulokal.app.ui.components.WalletBrandBadge
+import com.sakulokal.app.ui.components.WalletBrandPickerDialog
 import com.sakulokal.app.ui.theme.RupiahVisualTransformation
+import com.sakulokal.app.ui.theme.nominalColorForPolarity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -98,7 +112,8 @@ fun WalletsScreen(
     onOpenQuickTransfer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
+    var editingWallet by remember { mutableStateOf<Wallet?>(null) }
+    var showWalletEditor by remember { mutableStateOf(false) }
     var reconcileTarget by remember { mutableStateOf<Wallet?>(null) }
 
     val grouped = remember(state.wallets) {
@@ -118,7 +133,10 @@ fun WalletsScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Button(
-                    onClick = { showAddDialog = true },
+                    onClick = {
+                        editingWallet = null
+                        showWalletEditor = true
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -149,18 +167,37 @@ fun WalletsScreen(
                 )
             }
             items(walletsInGroup, key = { it.id }) { wallet ->
+                val balanceNominal = NominalColorFormatter.formatSignedNominal(
+                    signedAmountIdr = wallet.balanceIdr,
+                    showPlusForPositive = false,
+                    hideBalance = state.hideBalances
+                )
+                val balanceColor = when {
+                    wallet.balanceIdr < 0L -> nominalColorForPolarity(balanceNominal.polarity)
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        WalletBrandBadge(wallet = wallet, size = 44.dp)
+
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(wallet.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = wallet.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val resolvedVisual = WalletBrandIconResolver.resolve(wallet.name, wallet.type, wallet.iconKey)
                             val meta = buildList {
-                                wallet.accountLabel?.let { add(it) }
+                                add(resolvedVisual.label)
+                                wallet.accountLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
                                 if (wallet.type == WalletType.CREDIT_CARD && wallet.creditLimitIdr != null) {
                                     add("Limit ${IndonesianFormatters.formatRupiah(wallet.creditLimitIdr)}")
                                 }
@@ -168,25 +205,39 @@ fun WalletsScreen(
                                     add("Jatuh tempo tgl ${wallet.dueDay}")
                                 }
                             }.joinToString(" · ")
-                            if (meta.isNotBlank()) {
-                                Text(
-                                    text = meta,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = if (state.hideBalances) "Rp••••••"
-                                else IndonesianFormatters.formatRupiah(wallet.balanceIdr),
+                                text = meta,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = balanceNominal.text,
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = balanceColor
                             )
                         }
-                        TextButton(onClick = { reconcileTarget = wallet }) {
-                            Icon(Icons.Default.Tune, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Sesuaikan")
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    editingWallet = wallet
+                                    showWalletEditor = true
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit dompet"
+                                )
+                            }
+                            TextButton(onClick = { reconcileTarget = wallet }) {
+                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Sesuaikan")
+                            }
                         }
                     }
                 }
@@ -194,12 +245,17 @@ fun WalletsScreen(
         }
     }
 
-    if (showAddDialog) {
-        AddWalletDialog(
-            onDismiss = { showAddDialog = false },
+    if (showWalletEditor) {
+        WalletEditorDialog(
+            initialWallet = editingWallet,
+            onDismiss = {
+                showWalletEditor = false
+                editingWallet = null
+            },
             onSave = {
                 onSaveWallet(it)
-                showAddDialog = false
+                showWalletEditor = false
+                editingWallet = null
             }
         )
     }
@@ -227,28 +283,85 @@ private fun walletGroupLabel(type: WalletType): String = when (type) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddWalletDialog(
+private fun WalletEditorDialog(
+    initialWallet: Wallet?,
     onDismiss: () -> Unit,
     onSave: (Wallet) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf(WalletType.EWALLET) }
-    var balanceText by remember { mutableStateOf("") }
-    var creditLimitText by remember { mutableStateOf("") }
+    val isEditing = initialWallet != null
+    var name by remember(initialWallet?.id) { mutableStateOf(initialWallet?.name.orEmpty()) }
+    var selectedType by remember(initialWallet?.id) { mutableStateOf(initialWallet?.type ?: WalletType.EWALLET) }
+    var manualBrandIconKey by remember(initialWallet?.id) {
+        mutableStateOf(
+            initialWallet?.iconKey?.takeIf { it.startsWith("brand:") }
+        )
+    }
+    var accountLabel by remember(initialWallet?.id) { mutableStateOf(initialWallet?.accountLabel.orEmpty()) }
+    var balanceText by remember(initialWallet?.id) { mutableStateOf(initialWallet?.balanceIdr?.toString() ?: "") }
+    var creditLimitText by remember(initialWallet?.id) { mutableStateOf(initialWallet?.creditLimitIdr?.toString() ?: "") }
+    var showBrandPicker by remember { mutableStateOf(false) }
+
     val rupiahTransformation = remember { RupiahVisualTransformation() }
+    val liveVisual = remember(name, selectedType, manualBrandIconKey) {
+        WalletBrandIconResolver.resolve(name, selectedType, manualBrandIconKey)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Tambah Dompet Baru") },
+        title = { Text(if (isEditing) "Edit Dompet" else "Tambah Dompet Baru") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = { showBrandPicker = true },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WalletBrandBadge(
+                            walletName = name,
+                            walletType = selectedType,
+                            iconKey = manualBrandIconKey,
+                            size = 44.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = liveVisual.label,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = if (manualBrandIconKey != null) "Brand dipilih manual · Ketuk untuk ubah"
+                                else "Deteksi brand otomatis · Ketuk untuk pilih manual",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nama Dompet (misal: OVO, GoPay, BSI, Cash)") },
+                    onValueChange = { next ->
+                        name = next
+                        if (manualBrandIconKey == null && !isEditing) {
+                            WalletBrandIconResolver.detectBrandFromName(next)?.let { detected ->
+                                selectedType = detected.suggestedType
+                            }
+                        }
+                    },
+                    label = { Text("Nama Dompet (mis: ShopeePay, GoPay, BCA, Bibit)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
                 Text("Jenis Dompet", style = MaterialTheme.typography.labelMedium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -262,17 +375,29 @@ private fun AddWalletDialog(
                         )
                     }
                 }
+
+                if (!isEditing) {
+                    OutlinedTextField(
+                        value = balanceText,
+                        onValueChange = { next ->
+                            balanceText = next.filterIndexed { idx, ch -> ch.isDigit() || (ch == '-' && idx == 0) }
+                        },
+                        label = { Text("Saldo Awal") },
+                        visualTransformation = rupiahTransformation,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 OutlinedTextField(
-                    value = balanceText,
-                    onValueChange = { next ->
-                        balanceText = next.filterIndexed { idx, ch -> ch.isDigit() || (ch == '-' && idx == 0) }
-                    },
-                    label = { Text("Saldo Awal") },
-                    visualTransformation = rupiahTransformation,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    value = accountLabel,
+                    onValueChange = { accountLabel = it },
+                    label = { Text("Label Rekening (opsional, mis: •••• 1234)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
                 if (selectedType == WalletType.CREDIT_CARD) {
                     OutlinedTextField(
                         value = creditLimitText,
@@ -289,17 +414,29 @@ private fun AddWalletDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val bal = balanceText.toLongOrNull() ?: 0L
-                    onSave(
-                        Wallet(
-                            name = name.trim().ifBlank { "Dompet Baru" },
+                    val cleanName = name.trim().ifBlank { "Dompet Baru" }
+                    val resolved = WalletBrandIconResolver.resolve(cleanName, selectedType, manualBrandIconKey)
+                    val initialBal = balanceText.toLongOrNull() ?: 0L
+                    val nextWallet = if (initialWallet != null) {
+                        initialWallet.copy(
+                            name = cleanName,
                             type = selectedType,
-                            balanceIdr = bal,
-                            initialBalanceIdr = bal,
-                            iconKey = selectedType.name.lowercase(),
+                            accountLabel = accountLabel.trim().ifBlank { null },
+                            iconKey = resolved.iconKey,
                             creditLimitIdr = creditLimitText.toLongOrNull()
                         )
-                    )
+                    } else {
+                        Wallet(
+                            name = cleanName,
+                            type = selectedType,
+                            balanceIdr = initialBal,
+                            initialBalanceIdr = initialBal,
+                            accountLabel = accountLabel.trim().ifBlank { null },
+                            iconKey = resolved.iconKey,
+                            creditLimitIdr = creditLimitText.toLongOrNull()
+                        )
+                    }
+                    onSave(nextWallet)
                 }
             ) {
                 Text("Simpan")
@@ -309,6 +446,26 @@ private fun AddWalletDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+
+    if (showBrandPicker) {
+        WalletBrandPickerDialog(
+            selectedIconKey = manualBrandIconKey,
+            fallbackType = selectedType,
+            onDismiss = { showBrandPicker = false },
+            onSelectBrand = { brand ->
+                if (brand == null) {
+                    manualBrandIconKey = null
+                } else {
+                    manualBrandIconKey = "brand:${brand.id}"
+                    selectedType = brand.suggestedType
+                    if (name.isBlank()) {
+                        name = brand.displayName
+                    }
+                }
+                showBrandPicker = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -322,6 +479,7 @@ private fun ReconcileWalletDialog(
     val rupiahTransformation = remember { RupiahVisualTransformation() }
     val actual = actualText.toLongOrNull() ?: wallet.balanceIdr
     val delta = AccountingRules.calculateReconciliationDelta(wallet.balanceIdr, actual)
+    val deltaFormatted = NominalColorFormatter.formatSignedNominal(delta, showPlusForPositive = true)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -341,8 +499,10 @@ private fun ReconcileWalletDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "Selisih penyesuaian: ${IndonesianFormatters.formatRupiah(delta, showPlusSign = true)}",
-                    style = MaterialTheme.typography.titleMedium
+                    text = "Selisih penyesuaian: ${deltaFormatted.text}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = nominalColorForPolarity(deltaFormatted.polarity)
                 )
                 OutlinedTextField(
                     value = note,

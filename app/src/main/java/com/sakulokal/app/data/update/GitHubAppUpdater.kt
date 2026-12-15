@@ -61,7 +61,7 @@ class GitHubAppUpdater @Inject constructor(
                     connectTimeout = 10_000
                     readTimeout = 15_000
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "SakuLokal/${BuildConfig.VERSION_NAME}")
+                    setRequestProperty("User-Agent", "DompetKu/${BuildConfig.VERSION_NAME}")
                 }
 
                 try {
@@ -133,14 +133,14 @@ class GitHubAppUpdater @Inject constructor(
                 if (exists()) listFiles()?.forEach { it.delete() }
                 mkdirs()
             }
-            val targetFile = File(updatesDir, "SakuLokal-update.apk")
+            val targetFile = File(updatesDir, "DompetKu-update.apk")
 
             val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = true
                 connectTimeout = 15_000
                 readTimeout = 30_000
-                setRequestProperty("User-Agent", "SakuLokal/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("User-Agent", "DompetKu/${BuildConfig.VERSION_NAME}")
             }
 
             try {

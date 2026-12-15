@@ -59,7 +59,16 @@ enum class DateFilterPreset {
     LAST_1_DAY,
     LAST_1_WEEK,
     LAST_1_MONTH,
+    CYCLE,
+    ALL_TIME,
     CUSTOM
+}
+
+enum class AiPeriodType(val label: String, val cacheKeyPrefix: String) {
+    TODAY("Hari Ini", "DAILY_TODAY"),
+    WEEK("Minggu Ini", "DAILY_WEEK"),
+    MONTH("Bulan Ini", "DAILY_MONTH"),
+    CUSTOM("Waktu Kustom", "CUSTOM")
 }
 
 enum class DebtDirection {

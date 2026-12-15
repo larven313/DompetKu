@@ -64,6 +64,31 @@ object ExpenseAnalyticsCalculator {
     private val shortFmt = DateTimeFormatter.ofPattern("dd/MM", Locale("id", "ID"))
     private val fullFmt = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale("id", "ID"))
 
+    fun computeForRange(
+        transactions: List<TransactionWithDetails>,
+        categories: List<Category>,
+        startMillis: Long,
+        endMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        nowMillis: Long = System.currentTimeMillis()
+    ): ExpenseAnalyticsSummary {
+        val safeStart = minOf(startMillis, endMillis)
+        val safeEnd = maxOf(startMillis, endMillis)
+        val startDate = Instant.ofEpochMilli(safeStart).atZone(zoneId).toLocalDate()
+        val endDate = Instant.ofEpochMilli(safeEnd).atZone(zoneId).toLocalDate()
+        val span = (endDate.toEpochDay() - startDate.toEpochDay() + 1).toInt().coerceAtLeast(1)
+        return computeScoped(
+            transactions = transactions,
+            categories = categories,
+            startMillis = safeStart,
+            endMillis = safeEnd,
+            daySpan = span,
+            anchorEndDate = endDate,
+            isAllTime = false,
+            zoneId = zoneId
+        )
+    }
+
     fun compute(
         transactions: List<TransactionWithDetails>,
         categories: List<Category>,
@@ -73,7 +98,6 @@ object ExpenseAnalyticsCalculator {
         zoneId: ZoneId = ZoneId.systemDefault(),
         nowMillis: Long = System.currentTimeMillis()
     ): ExpenseAnalyticsSummary {
-        val catMap = categories.associateBy { it.id }
         val today = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
 
         val (startMillis, endMillis, daySpan) = when (period) {
@@ -103,6 +127,30 @@ object ExpenseAnalyticsCalculator {
                 Triple(0L, Long.MAX_VALUE, 30)
             }
         }
+
+        return computeScoped(
+            transactions = transactions,
+            categories = categories,
+            startMillis = startMillis,
+            endMillis = endMillis,
+            daySpan = daySpan,
+            anchorEndDate = today,
+            isAllTime = period == AnalyticsPeriod.ALL,
+            zoneId = zoneId
+        )
+    }
+
+    private fun computeScoped(
+        transactions: List<TransactionWithDetails>,
+        categories: List<Category>,
+        startMillis: Long,
+        endMillis: Long,
+        daySpan: Int,
+        anchorEndDate: LocalDate,
+        isAllTime: Boolean,
+        zoneId: ZoneId
+    ): ExpenseAnalyticsSummary {
+        val catMap = categories.associateBy { it.id }
 
         val scoped = transactions.filter { item ->
             val tx = item.transaction
@@ -209,7 +257,7 @@ object ExpenseAnalyticsCalculator {
         val allDates = (dailyExpenseTotals.keys + dailyIncomeTotals.keys).toSortedSet()
 
         // Bangun titik harian agar tren grafik konsisten dan mudah dibaca
-        val dailyPoints = if (period == AnalyticsPeriod.ALL) {
+        val dailyPoints = if (isAllTime) {
             allDates.toList()
                 .takeLast(14)
                 .map { d ->
@@ -222,14 +270,9 @@ object ExpenseAnalyticsCalculator {
                     )
                 }
         } else {
-            val daysToRender = when (period) {
-                AnalyticsPeriod.LAST_7_DAYS -> 7
-                AnalyticsPeriod.LAST_30_DAYS -> 14
-                AnalyticsPeriod.CYCLE -> daySpan.coerceIn(7, 14)
-                AnalyticsPeriod.ALL -> 14
-            }
+            val daysToRender = daySpan.coerceIn(1, 14)
             (daysToRender - 1 downTo 0).map { offset ->
-                val d = today.minusDays(offset.toLong())
+                val d = anchorEndDate.minusDays(offset.toLong())
                 DailyExpensePoint(
                     date = d,
                     shortLabel = d.format(shortFmt),
@@ -240,7 +283,7 @@ object ExpenseAnalyticsCalculator {
             }
         }
 
-        val actualDayCount = if (period == AnalyticsPeriod.ALL) {
+        val actualDayCount = if (isAllTime) {
             allDates.size.coerceAtLeast(1)
         } else {
             daySpan.coerceAtLeast(1)

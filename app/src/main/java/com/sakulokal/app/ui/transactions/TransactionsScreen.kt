@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.formatter.NominalColorFormatter
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.CategoryKind
 import com.sakulokal.app.domain.model.DateFilterPreset
@@ -85,6 +87,7 @@ import com.sakulokal.app.domain.repository.FinanceRepository
 import com.sakulokal.app.domain.usecase.FilterTransactionsUseCase
 import com.sakulokal.app.ui.home.TransactionRowItem
 import com.sakulokal.app.ui.theme.CategoryIconCatalog
+import com.sakulokal.app.ui.theme.nominalColorForPolarity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -120,8 +123,8 @@ class TransactionsViewModel @Inject constructor(
         TransactionsUiState(
             filter = filter,
             categories = categories,
-            posted = filterTransactionsUseCase(posted, filter),
-            drafts = filterTransactionsUseCase(drafts, filter),
+            posted = filterTransactionsUseCase(posted, filter, prefs.cycleStartDay),
+            drafts = filterTransactionsUseCase(drafts, filter, prefs.cycleStartDay),
             hideBalances = prefs.hideBalances
         )
     }.stateIn(
@@ -185,9 +188,11 @@ fun TransactionsScreen(
     var showTypeCategoryPopup by remember { mutableStateOf(false) }
 
     val dateLabel = when (state.filter.datePreset) {
-        DateFilterPreset.LAST_1_DAY -> "1 Hari Lalu"
-        DateFilterPreset.LAST_1_WEEK -> "1 Minggu Lalu"
-        DateFilterPreset.LAST_1_MONTH -> "1 Bulan Lalu"
+        DateFilterPreset.LAST_1_DAY -> "Hari Ini"
+        DateFilterPreset.LAST_1_WEEK -> "Minggu Ini"
+        DateFilterPreset.LAST_1_MONTH -> "Bulan Ini"
+        DateFilterPreset.CYCLE -> "Siklus Gajian"
+        DateFilterPreset.ALL_TIME -> "Sepanjang Masa"
         DateFilterPreset.CUSTOM -> {
             val s = state.filter.startDateMillis?.let { IndonesianFormatters.formatDate(it) } ?: "Awal"
             val e = state.filter.endDateMillis?.let { IndonesianFormatters.formatDate(it) } ?: "Akhir"
@@ -329,6 +334,31 @@ fun TransactionsScreen(
                     }
                 }
             }
+
+            // Chip cepat rentang waktu termasuk Sepanjang Masa & Siklus Gajian
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val quickPresets = listOf(
+                    DateFilterPreset.LAST_1_DAY to "Hari Ini",
+                    DateFilterPreset.LAST_1_WEEK to "Minggu Ini",
+                    DateFilterPreset.LAST_1_MONTH to "Bulan Ini",
+                    DateFilterPreset.CYCLE to "Siklus Gajian",
+                    DateFilterPreset.ALL_TIME to "Sepanjang Masa",
+                    DateFilterPreset.CUSTOM to "Rentang Kustom"
+                )
+                items(quickPresets) { (preset, label) ->
+                    FilterChip(
+                        selected = state.filter.datePreset == preset,
+                        onClick = {
+                            if (preset == DateFilterPreset.CUSTOM) {
+                                showDateFilterPopup = true
+                            } else {
+                                onSetDateFilter(preset, null, null)
+                            }
+                        },
+                        label = { Text(label) }
+                    )
+                }
+            }
         }
 
         if (selectedTab == 0) {
@@ -394,18 +424,38 @@ fun TransactionsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(state.drafts, key = { it.transaction.id }) { draft ->
+                    val formattedDraft = NominalColorFormatter.formatTransactionNominal(
+                        type = draft.transaction.type,
+                        amountIdr = draft.transaction.amountIdr,
+                        interestOrFeeIdr = draft.transaction.interestOrFeeIdr,
+                        hideBalance = state.hideBalances
+                    )
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = draft.transaction.merchantName.ifBlank { "Draft Transaksi" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = formattedDraft.text,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = nominalColorForPolarity(formattedDraft.polarity)
+                                )
+                            }
                             Text(
-                                text = draft.transaction.merchantName.ifBlank { "Draft Transaksi" },
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = "${IndonesianFormatters.formatRupiah(draft.transaction.amountIdr)} · ${draft.sourceWallet.name} · ${draft.transaction.inputSource.name}",
-                                style = MaterialTheme.typography.bodyMedium
+                                text = "${draft.sourceWallet.name} · ${draft.transaction.inputSource.name}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { onConfirmDraft(draft.transaction.id) }) {
@@ -477,10 +527,12 @@ private fun DateFilterDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val options = listOf(
-                    DateFilterPreset.LAST_1_DAY to "1 Hari Lalu (Hari Ini)",
-                    DateFilterPreset.LAST_1_WEEK to "1 Minggu Lalu",
-                    DateFilterPreset.LAST_1_MONTH to "1 Bulan Lalu (Default)",
-                    DateFilterPreset.CUSTOM to "Custom Rentang Tanggal"
+                    DateFilterPreset.LAST_1_DAY to "Hari Ini",
+                    DateFilterPreset.LAST_1_WEEK to "Minggu Ini (7 Hari)",
+                    DateFilterPreset.LAST_1_MONTH to "Bulan Ini (Default)",
+                    DateFilterPreset.CYCLE to "Siklus Gajian",
+                    DateFilterPreset.ALL_TIME to "Sepanjang Masa (Semua Riwayat)",
+                    DateFilterPreset.CUSTOM to "Rentang Kustom"
                 )
                 options.forEach { (preset, label) ->
                     val active = selectedPreset == preset

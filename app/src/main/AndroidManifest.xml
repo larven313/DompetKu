@@ -2,12 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Data keuangan tetap 100% lokal; INTERNET hanya dipakai saat pengguna menekan Cek Pembaruan -->
+    <!-- Data keuangan utama tetap 100% lokal; INTERNET & ACCESS_NETWORK_STATE khusus untuk Summarize AI terjadwal/on-demand & cek rilis opsional -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission
-        android:name="android.permission.ACCESS_NETWORK_STATE"
-        tools:node="remove" />
     <uses-permission
         android:name="android.permission.CAMERA"
         tools:node="merge" />
@@ -27,9 +25,11 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.SakuLokal">
+        android:theme="@style/Theme.DompetKu">
 
         <activity
             android:name=".MainActivity"

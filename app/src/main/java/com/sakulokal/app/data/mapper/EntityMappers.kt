@@ -1,15 +1,27 @@
 package com.sakulokal.app.data.mapper
 
 import com.sakulokal.app.data.local.dao.TransactionRelation
+import com.sakulokal.app.data.local.entity.AiSummaryCacheEntity
 import com.sakulokal.app.data.local.entity.AppPreferenceEntity
 import com.sakulokal.app.data.local.entity.CategoryEntity
+import com.sakulokal.app.data.local.entity.DebtEntity
+import com.sakulokal.app.data.local.entity.DebtPaymentEntity
+import com.sakulokal.app.data.local.entity.NotificationRuleEntity
+import com.sakulokal.app.data.local.entity.ProductCatalogEntity
 import com.sakulokal.app.data.local.entity.RecurringBillEntity
+import com.sakulokal.app.data.local.entity.SavingsGoalEntity
 import com.sakulokal.app.data.local.entity.TransactionEntity
 import com.sakulokal.app.data.local.entity.TransactionSplitEntity
 import com.sakulokal.app.data.local.entity.WalletEntity
+import com.sakulokal.app.domain.model.AiSummaryRecord
 import com.sakulokal.app.domain.model.AppPreferences
 import com.sakulokal.app.domain.model.Category
+import com.sakulokal.app.domain.model.DebtItem
+import com.sakulokal.app.domain.model.DebtPaymentItem
+import com.sakulokal.app.domain.model.NotificationRuleItem
+import com.sakulokal.app.domain.model.ProductCatalogItem
 import com.sakulokal.app.domain.model.RecurringRule
+import com.sakulokal.app.domain.model.SavingsGoalItem
 import com.sakulokal.app.domain.model.SplitWithCategory
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.model.TransactionSplit
@@ -230,3 +242,144 @@ fun TransactionRelation.toDomain(categoriesById: Map<Long, Category>): Transacti
         splitDetails = splitDetails
     )
 }
+
+fun SavingsGoalEntity.toDomain(): SavingsGoalItem = SavingsGoalItem(
+    id = id,
+    name = name,
+    targetAmountIdr = targetAmountIdr,
+    currentAmountIdr = currentAmountIdr,
+    targetDateMillis = targetDateMillis,
+    linkedWalletId = linkedWalletId,
+    isCompleted = isCompleted
+)
+
+fun SavingsGoalItem.toEntity(): SavingsGoalEntity = SavingsGoalEntity(
+    id = id,
+    name = name,
+    targetAmountIdr = targetAmountIdr,
+    currentAmountIdr = currentAmountIdr,
+    targetDateMillis = targetDateMillis,
+    linkedWalletId = linkedWalletId,
+    isCompleted = isCompleted
+)
+
+fun DebtEntity.toDomain(): DebtItem = DebtItem(
+    id = id,
+    direction = direction,
+    counterpartyName = counterpartyName,
+    principalIdr = principalIdr,
+    remainingPrincipalIdr = remainingPrincipalIdr,
+    walletId = walletId,
+    dueDateMillis = dueDateMillis,
+    note = note,
+    isSettled = isSettled,
+    createdAt = createdAt
+)
+
+fun DebtItem.toEntity(): DebtEntity = DebtEntity(
+    id = id,
+    direction = direction,
+    counterpartyName = counterpartyName,
+    principalIdr = principalIdr,
+    remainingPrincipalIdr = remainingPrincipalIdr,
+    walletId = walletId,
+    dueDateMillis = dueDateMillis,
+    note = note,
+    isSettled = isSettled,
+    createdAt = createdAt
+)
+
+fun DebtPaymentEntity.toDomain(): DebtPaymentItem = DebtPaymentItem(
+    id = id,
+    debtId = debtId,
+    transactionId = transactionId,
+    principalPaidIdr = principalPaidIdr,
+    interestOrFeePaidIdr = interestOrFeePaidIdr,
+    paidAt = paidAt
+)
+
+fun ProductCatalogEntity.toDomain(): ProductCatalogItem = ProductCatalogItem(
+    id = id,
+    barcode = barcode,
+    productName = productName,
+    lastPriceIdr = lastPriceIdr,
+    unitLabel = unitLabel,
+    defaultCategoryId = defaultCategoryId,
+    merchantHint = merchantHint,
+    updatedAt = updatedAt
+)
+
+fun ProductCatalogItem.toEntity(): ProductCatalogEntity = ProductCatalogEntity(
+    id = id,
+    barcode = barcode,
+    productName = productName,
+    lastPriceIdr = lastPriceIdr,
+    unitLabel = unitLabel,
+    defaultCategoryId = defaultCategoryId,
+    merchantHint = merchantHint,
+    updatedAt = updatedAt
+)
+
+fun NotificationRuleEntity.toDomain(): NotificationRuleItem = NotificationRuleItem(
+    id = id,
+    ruleName = ruleName,
+    packageName = packageName,
+    appDisplayName = appDisplayName,
+    isEnabled = isEnabled,
+    mode = mode,
+    direction = direction,
+    amountRegex = amountRegex,
+    merchantRegex = merchantRegex,
+    feeRegex = feeRegex,
+    keywordTriggers = keywordTriggers,
+    defaultWalletId = defaultWalletId,
+    defaultCategoryId = defaultCategoryId,
+    priority = priority
+)
+
+fun NotificationRuleItem.toEntity(): NotificationRuleEntity = NotificationRuleEntity(
+    id = id,
+    ruleName = ruleName,
+    packageName = packageName,
+    appDisplayName = appDisplayName,
+    isEnabled = isEnabled,
+    mode = mode,
+    direction = direction,
+    amountRegex = amountRegex,
+    merchantRegex = merchantRegex,
+    feeRegex = feeRegex,
+    keywordTriggers = keywordTriggers,
+    defaultWalletId = defaultWalletId,
+    defaultCategoryId = defaultCategoryId,
+    priority = priority
+)
+
+fun AiSummaryCacheEntity.toDomain(): AiSummaryRecord = AiSummaryRecord(
+    cacheKey = cacheKey,
+    periodType = periodType,
+    rangeStartMillis = rangeStartMillis,
+    rangeEndMillis = rangeEndMillis,
+    overviewSummary = overviewSummary,
+    mostExtravagantPoint = mostExtravagantPoint,
+    mostFrugalPoint = mostFrugalPoint,
+    whatToKeepPoint = whatToKeepPoint,
+    whatToChangePoint = whatToChangePoint,
+    isAiGenerated = isAiGenerated,
+    updatedAtMillis = updatedAtMillis,
+    updatedDateKey = updatedDateKey
+)
+
+fun AiSummaryRecord.toEntity(): AiSummaryCacheEntity = AiSummaryCacheEntity(
+    cacheKey = cacheKey,
+    periodType = periodType,
+    rangeStartMillis = rangeStartMillis,
+    rangeEndMillis = rangeEndMillis,
+    overviewSummary = overviewSummary,
+    mostExtravagantPoint = mostExtravagantPoint,
+    mostFrugalPoint = mostFrugalPoint,
+    whatToKeepPoint = whatToKeepPoint,
+    whatToChangePoint = whatToChangePoint,
+    isAiGenerated = isAiGenerated,
+    updatedAtMillis = updatedAtMillis,
+    updatedDateKey = updatedDateKey
+)

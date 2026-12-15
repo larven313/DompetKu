@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
@@ -50,12 +49,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.formatter.NominalColorFormatter
+import com.sakulokal.app.domain.formatter.NominalPolarity
 import com.sakulokal.app.domain.model.HomeUiState
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
+import com.sakulokal.app.domain.model.WalletBrandIconResolver
 import com.sakulokal.app.ui.analytics.HomeExpenseChartPreviewCard
+import com.sakulokal.app.ui.components.WalletBrandBadge
 import com.sakulokal.app.ui.plans.HomeBudgetPreviewCard
 import com.sakulokal.app.ui.theme.CategoryIconCatalog
+import com.sakulokal.app.ui.theme.NominalNegativeLight
+import com.sakulokal.app.ui.theme.NominalPositiveLight
+import com.sakulokal.app.ui.theme.nominalColorForPolarity
 
 @Composable
 fun HomeScreen(
@@ -67,7 +73,6 @@ fun HomeScreen(
     onOpenTransactionsTab: () -> Unit,
     onOpenExpenseAnalytics: () -> Unit,
     onOpenBudgetPlanner: () -> Unit,
-    onOpenSettings: () -> Unit,
     onEditTransaction: (TransactionWithDetails) -> Unit,
     onDeleteTransaction: (Long) -> Unit,
     modifier: Modifier = Modifier
@@ -83,33 +88,6 @@ fun HomeScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "SakuLokal",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Catatan keuangan harian offline",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Pengaturan & Pembaruan"
-                    )
-                }
-            }
-        }
-
         item {
             Card(
                 colors = CardDefaults.cardColors(
@@ -143,7 +121,6 @@ fun HomeScreen(
                         color = Color.White
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    // Kartu kontras tinggi: Pemasukan (Hijau) & Pengeluaran (Merah) agar langsung mudah dibaca
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -164,7 +141,7 @@ fun HomeScreen(
                                     text = maskableRupiah(state.summary.totalIncomeIdr, showPlus = true),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF047857),
+                                    color = NominalPositiveLight,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -186,7 +163,7 @@ fun HomeScreen(
                                     text = maskableRupiah(-state.summary.totalExpenseIdr),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFBE123C),
+                                    color = NominalNegativeLight,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -225,7 +202,7 @@ fun HomeScreen(
             }
         }
 
-        // Preview Grafik Pengeluaran di Beranda (diklik -> halaman penuh grafik BI)
+        // Paket Grafik Pengeluaran + Overview Summarize AI (1-5 kalimat + stempel pembaruan)
         item {
             HomeExpenseChartPreviewCard(
                 transactions = state.allPostedTransactions,
@@ -233,6 +210,7 @@ fun HomeScreen(
                 cycleStartMillis = state.summary.cycleStartMillis,
                 cycleEndMillis = state.summary.cycleEndMillis,
                 hideBalances = hidden,
+                aiSummary = state.homeAiSummary,
                 onClickOpenFullAnalytics = onOpenExpenseAnalytics
             )
         }
@@ -285,24 +263,47 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(state.wallets, key = { it.id }) { wallet ->
-                        Card(modifier = Modifier.width(172.dp)) {
+                        val visual = WalletBrandIconResolver.resolve(wallet.name, wallet.type, wallet.iconKey)
+                        val formattedBalance = NominalColorFormatter.formatSignedNominal(
+                            signedAmountIdr = wallet.balanceIdr,
+                            showPlusForPositive = false,
+                            hideBalance = hidden
+                        )
+                        val balanceColor = when {
+                            wallet.balanceIdr < 0L -> nominalColorForPolarity(NominalPolarity.NEGATIVE)
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                        Card(modifier = Modifier.width(184.dp)) {
                             Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WalletBrandBadge(wallet = wallet, size = 34.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = wallet.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = visual.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = wallet.name,
+                                    text = formattedBalance.text,
                                     style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = balanceColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = wallet.type.name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = maskableRupiah(wallet.balanceIdr),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -367,7 +368,7 @@ fun TransactionRowItem(
     val iconColor: Color = when {
         displayCategory != null -> CategoryIconCatalog.colorFromHex(displayCategory.colorHex)
         tx.type == TransactionType.TRANSFER -> Color(0xFF0284C7L)
-        tx.type == TransactionType.INCOME -> Color(0xFF047857L)
+        tx.type == TransactionType.INCOME -> NominalPositiveLight
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val rowIcon = when {
@@ -385,20 +386,12 @@ fun TransactionRowItem(
                 else -> tx.type.name
             }
     }
-    val signedAmount = when (tx.type) {
-        TransactionType.INCOME, TransactionType.DEBT_BORROW, TransactionType.RECEIVABLE_COLLECT -> tx.amountIdr
-        TransactionType.EXPENSE, TransactionType.DEBT_REPAY, TransactionType.RECEIVABLE_LEND -> -(tx.amountIdr + tx.interestOrFeeIdr)
-        TransactionType.TRANSFER -> tx.amountIdr
-        TransactionType.ADJUSTMENT -> tx.amountIdr
-    }
-    val amountText = if (hideBalance) {
-        "Rp••••••"
-    } else {
-        IndonesianFormatters.formatRupiah(
-            amountIdr = signedAmount,
-            showPlusSign = tx.type == TransactionType.INCOME || tx.type == TransactionType.ADJUSTMENT
-        )
-    }
+    val formattedNominal = NominalColorFormatter.formatTransactionNominal(
+        type = tx.type,
+        amountIdr = tx.amountIdr,
+        interestOrFeeIdr = tx.interestOrFeeIdr,
+        hideBalance = hideBalance
+    )
 
     Row(
         modifier = modifier
@@ -475,14 +468,10 @@ fun TransactionRowItem(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = amountText,
+                text = formattedNominal.text,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = when (tx.type) {
-                    TransactionType.INCOME -> Color(0xFF047857)
-                    TransactionType.EXPENSE, TransactionType.DEBT_REPAY -> Color(0xFFBE123C)
-                    else -> MaterialTheme.colorScheme.onSurface
-                }
+                color = nominalColorForPolarity(formattedNominal.polarity)
             )
             IconButton(onClick = onDelete) {
                 Icon(

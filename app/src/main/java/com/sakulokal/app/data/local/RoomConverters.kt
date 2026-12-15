@@ -1,6 +1,7 @@
 package com.sakulokal.app.data.local
 
 import androidx.room.TypeConverter
+import com.sakulokal.app.domain.model.AiPeriodType
 import com.sakulokal.app.domain.model.BudgetBucket
 import com.sakulokal.app.domain.model.CategoryKind
 import com.sakulokal.app.domain.model.CustomIntervalUnit
@@ -12,6 +13,12 @@ import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.WalletType
 
 class RoomConverters {
+    @TypeConverter
+    fun fromAiPeriodType(value: AiPeriodType): String = value.name
+
+    @TypeConverter
+    fun toAiPeriodType(value: String): AiPeriodType = AiPeriodType.valueOf(value)
+
     @TypeConverter
     fun fromWalletType(value: WalletType): String = value.name
 

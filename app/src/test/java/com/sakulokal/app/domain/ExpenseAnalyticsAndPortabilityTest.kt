@@ -60,7 +60,7 @@ class ExpenseAnalyticsAndPortabilityTest {
     @Test
     fun pdfLineParserExtractsDatedTransactions() {
         val samplePdfText = """
-            Laporan Keuangan SakuLokal
+            Laporan Keuangan DompetKu
             2026-12-10  |  Pengeluaran  |  Indomaret Kemang  |  Belanja  Rp85.500
             2026-12-11  |  Pemasukan    |  Bonus Proyek      |  Gaji     +Rp1.500.000
         """.trimIndent()

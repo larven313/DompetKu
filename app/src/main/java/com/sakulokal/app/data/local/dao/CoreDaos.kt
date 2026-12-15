@@ -73,6 +73,9 @@ interface CategoryDao {
     @Query("SELECT COUNT(*) FROM categories")
     suspend fun count(): Int
 
+    @Query("DELETE FROM categories WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM categories")
     suspend fun deleteAll()
 }
@@ -93,6 +96,9 @@ interface RecurringBillDao {
 
     @Update
     suspend fun update(rule: RecurringBillEntity)
+
+    @Query("UPDATE recurring_bills SET subCategoryId = NULL WHERE subCategoryId IN (:categoryIds)")
+    suspend fun clearSubCategories(categoryIds: List<Long>)
 
     @Query("DELETE FROM recurring_bills WHERE id = :id")
     suspend fun deleteById(id: Long)

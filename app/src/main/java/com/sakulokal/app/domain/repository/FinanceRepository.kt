@@ -1,9 +1,16 @@
 package com.sakulokal.app.domain.repository
 
+import com.sakulokal.app.domain.model.AiPeriodType
+import com.sakulokal.app.domain.model.AiSummaryRecord
 import com.sakulokal.app.domain.model.AppPreferences
 import com.sakulokal.app.domain.model.BudgetSettings
 import com.sakulokal.app.domain.model.Category
+import com.sakulokal.app.domain.model.DebtDirection
+import com.sakulokal.app.domain.model.DebtItem
+import com.sakulokal.app.domain.model.NotificationRuleItem
+import com.sakulokal.app.domain.model.ProductCatalogItem
 import com.sakulokal.app.domain.model.RecurringRule
+import com.sakulokal.app.domain.model.SavingsGoalItem
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.model.TransactionFilter
 import com.sakulokal.app.domain.model.TransactionWithDetails
@@ -17,8 +24,16 @@ interface FinanceRepository {
     fun observeRecurringRules(): Flow<List<RecurringRule>>
     fun observeBudgetSettings(): Flow<BudgetSettings>
     fun observePostedTransactions(): Flow<List<TransactionWithDetails>>
+    fun observePostedTransactionsInRange(startMillis: Long?, endMillis: Long?): Flow<List<TransactionWithDetails>>
     fun observeDraftTransactions(): Flow<List<TransactionWithDetails>>
     fun observeDraftCount(): Flow<Int>
+
+    // Drawer secondary modules
+    fun observeSavingsGoals(): Flow<List<SavingsGoalItem>>
+    fun observeDebts(): Flow<List<DebtItem>>
+    fun observeProductCatalog(): Flow<List<ProductCatalogItem>>
+    fun observeNotificationRules(): Flow<List<NotificationRuleItem>>
+    fun observeAiSummaries(): Flow<List<AiSummaryRecord>>
 
     suspend fun completeOnboarding(
         primaryCurrency: String,
@@ -28,9 +43,19 @@ interface FinanceRepository {
         pinSalt: String? = null
     )
 
+    suspend fun updateAppPreferences(
+        primaryCurrency: String? = null,
+        cycleStartDay: Int? = null,
+        appLockEnabled: Boolean? = null,
+        biometricEnabled: Boolean? = null,
+        pinHash: String? = null,
+        pinSalt: String? = null
+    )
+
     suspend fun toggleHideBalances()
     suspend fun ensureDefaultCategoriesSeeded()
     suspend fun saveCustomCategory(category: Category): Long
+    suspend fun deleteCategory(categoryId: Long): Int
 
     suspend fun saveWallet(wallet: Wallet): Long
     suspend fun reconcileWallet(walletId: Long, actualBalanceIdr: Long, note: String): Long
@@ -44,6 +69,35 @@ interface FinanceRepository {
     suspend fun saveBudgetSettings(settings: BudgetSettings)
     suspend fun resetBudgetPeriodNow()
 
+    suspend fun saveSavingsGoal(goal: SavingsGoalItem): Long
+    suspend fun contributeToSavingsGoal(goalId: Long, amountIdr: Long, sourceWalletId: Long): Long
+    suspend fun deleteSavingsGoal(goalId: Long)
+
+    suspend fun createDebt(
+        direction: DebtDirection,
+        counterpartyName: String,
+        principalIdr: Long,
+        walletId: Long,
+        dueDateMillis: Long?,
+        note: String
+    ): Long
+
+    suspend fun recordDebtPayment(
+        debtId: Long,
+        principalPaidIdr: Long,
+        interestOrFeeIdr: Long,
+        walletId: Long
+    ): Long
+
+    suspend fun deleteDebt(debtId: Long)
+
+    suspend fun saveProductCatalogItem(item: ProductCatalogItem): Long
+    suspend fun deleteProductCatalogItem(id: Long)
+
+    suspend fun ensureDefaultNotificationRulesSeeded()
+    suspend fun saveNotificationRule(rule: NotificationRuleItem): Long
+    suspend fun deleteNotificationRule(ruleId: Long)
+
     suspend fun confirmDraftTransaction(transactionId: Long)
     suspend fun softDeleteTransaction(transactionId: Long): Transaction?
     suspend fun restoreSoftDeletedTransaction(transactionId: Long): Boolean
@@ -56,10 +110,27 @@ interface FinanceRepository {
 
     fun searchAndFilter(
         transactions: List<TransactionWithDetails>,
-        filter: TransactionFilter
+        filter: TransactionFilter,
+        cycleStartDay: Int = 1
     ): List<TransactionWithDetails>
 
     suspend fun importTransactions(entries: List<com.sakulokal.app.domain.model.ImportedTransactionEntry>): Int
+    suspend fun buildFullBackupJson(): String
+    suspend fun restoreFullBackupJson(jsonPayload: String): Int
+
+    suspend fun refreshDailyAiSummariesIfNeeded()
+    suspend fun getOrAnalyzeAiSummary(
+        periodType: AiPeriodType,
+        customStartMillis: Long? = null,
+        customEndMillis: Long? = null,
+        forceRefresh: Boolean = false
+    ): AiSummaryRecord
+    suspend fun askAiFinancialQuestion(
+        question: String,
+        periodType: AiPeriodType,
+        customStartMillis: Long? = null,
+        customEndMillis: Long? = null
+    ): String
 
     suspend fun loadSampleSeedData()
     suspend fun clearAllData()

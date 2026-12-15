@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Category } from '../types/finance';
-import { CategorySvgIcon, CheckIcon } from './Icons';
+import { CategorySvgIcon, CheckIcon, DeleteOutlineIcon, EditOutlineIcon } from './Icons';
 
 interface CategoryDropdownProps {
   label: string;
@@ -11,6 +11,8 @@ interface CategoryDropdownProps {
   disabled?: boolean;
   onChange: (id: number | undefined) => void;
   actionButton?: React.ReactNode;
+  onEditItem?: (category: Category) => void;
+  onDeleteItem?: (category: Category) => void;
 }
 
 export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
@@ -22,6 +24,8 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
   disabled = false,
   onChange,
   actionButton,
+  onEditItem,
+  onDeleteItem,
 }) => {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -120,18 +124,20 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
             options.map((item) => {
               const active = selectedId === item.id;
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onChange(item.id);
-                    setOpen(false);
-                  }}
-                  className={`w-full min-h-[44px] px-3 py-2 text-left flex items-center justify-between gap-2.5 transition-colors ${
+                  className={`w-full min-h-[44px] px-2 flex items-center justify-between gap-1 transition-colors ${
                     active ? 'bg-slate-100 text-slate-900 font-semibold' : 'text-slate-800 hover:bg-slate-50'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChange(item.id);
+                      setOpen(false);
+                    }}
+                    className="flex-1 min-w-0 min-h-[42px] px-1 py-1.5 text-left flex items-center gap-2.5"
+                  >
                     <span
                       style={{ backgroundColor: `${item.colorHex}20`, color: item.colorHex }}
                       className="h-7 w-7 rounded-full flex items-center justify-center shrink-0"
@@ -139,13 +145,44 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
                       <CategorySvgIcon iconKey={item.iconKey} size={15} />
                     </span>
                     <span className="text-sm truncate">{item.name}</span>
-                  </span>
-                  {active && (
-                    <span style={{ color: item.colorHex }} className="shrink-0">
-                      <CheckIcon />
-                    </span>
-                  )}
-                </button>
+                  </button>
+
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {active && (
+                      <span style={{ color: item.colorHex }} className="px-1 shrink-0">
+                        <CheckIcon />
+                      </span>
+                    )}
+                    {onEditItem && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpen(false);
+                          onEditItem(item);
+                        }}
+                        aria-label={`Ubah ${item.name}`}
+                        title={`Ubah ${item.name}`}
+                        className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 flex items-center justify-center transition-colors"
+                      >
+                        <EditOutlineIcon />
+                      </button>
+                    )}
+                    {onDeleteItem && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpen(false);
+                          onDeleteItem(item);
+                        }}
+                        aria-label={`Hapus ${item.name}`}
+                        title={`Hapus ${item.name}`}
+                        className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 flex items-center justify-center transition-colors"
+                      >
+                        <DeleteOutlineIcon />
+                      </button>
+                    )}
+                  </div>
+                </div>
               );
             })
           )}

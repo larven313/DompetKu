@@ -60,8 +60,13 @@ private val SakuTypography = Typography(
     labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
 )
 
+val NominalPositiveLight = Color(0xFF16A34A)
+val NominalPositiveDark = Color(0xFF4ADE80)
+val NominalNegativeLight = Color(0xFFDC2626)
+val NominalNegativeDark = Color(0xFFF87171)
+
 @Composable
-fun SakuLokalTheme(
+fun DompetKuTheme(
     darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -71,3 +76,10 @@ fun SakuLokalTheme(
         content = content
     )
 }
+
+@Composable
+fun SakuLokalTheme(
+    darkTheme: Boolean = false,
+    content: @Composable () -> Unit
+) = DompetKuTheme(darkTheme = darkTheme, content = content)
+

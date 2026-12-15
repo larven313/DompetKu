@@ -11,12 +11,16 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.sakulokal.app.data.local.dao.AiSummaryDao
 import com.sakulokal.app.data.local.dao.AutomationDao
 import com.sakulokal.app.data.local.dao.CategoryDao
+import com.sakulokal.app.data.local.dao.DebtDao
 import com.sakulokal.app.data.local.dao.PreferenceDao
 import com.sakulokal.app.data.local.dao.RecurringBillDao
+import com.sakulokal.app.data.local.dao.SavingsGoalDao
 import com.sakulokal.app.data.local.dao.TransactionDao
 import com.sakulokal.app.data.local.dao.WalletDao
+import com.sakulokal.app.data.local.entity.AiSummaryCacheEntity
 import com.sakulokal.app.data.local.entity.AppPreferenceEntity
 import com.sakulokal.app.data.local.entity.BudgetAllocationTemplateEntity
 import com.sakulokal.app.data.local.entity.BudgetEntity
@@ -54,9 +58,10 @@ import javax.crypto.spec.GCMParameterSpec
         RecurringBillEntity::class,
         SavingsGoalEntity::class,
         DebtEntity::class,
-        DebtPaymentEntity::class
+        DebtPaymentEntity::class,
+        AiSummaryCacheEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(RoomConverters::class)
@@ -67,6 +72,9 @@ abstract class SakuLokalDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun automationDao(): AutomationDao
     abstract fun recurringBillDao(): RecurringBillDao
+    abstract fun aiSummaryDao(): AiSummaryDao
+    abstract fun savingsGoalDao(): SavingsGoalDao
+    abstract fun debtDao(): DebtDao
 
     companion object {
         const val DATABASE_NAME = "sakulokal_encrypted.db"
@@ -99,6 +107,33 @@ abstract class SakuLokalDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migrasi v3 -> v4: tabel cache Summarize AI harian & kustom agar ringkasan stabil dan tidak memanggil API berulang.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_summary_cache` (
+                        `cacheKey` TEXT NOT NULL,
+                        `periodType` TEXT NOT NULL,
+                        `rangeStartMillis` INTEGER NOT NULL,
+                        `rangeEndMillis` INTEGER NOT NULL,
+                        `overviewSummary` TEXT NOT NULL,
+                        `mostExtravagantPoint` TEXT NOT NULL,
+                        `mostFrugalPoint` TEXT NOT NULL,
+                        `whatToKeepPoint` TEXT NOT NULL,
+                        `whatToChangePoint` TEXT NOT NULL,
+                        `isAiGenerated` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        `updatedDateKey` TEXT NOT NULL,
+                        PRIMARY KEY(`cacheKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context, passphraseBytes: ByteArray): SakuLokalDatabase {
             System.loadLibrary("sqlcipher")
             val factory = SupportOpenHelperFactory(passphraseBytes)
@@ -108,7 +143,7 @@ abstract class SakuLokalDatabase : RoomDatabase() {
                 DATABASE_NAME
             )
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }
     }

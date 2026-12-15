@@ -21,6 +21,7 @@ import {
 import { ArchitectureView } from './components/ArchitectureView';
 import { BudgetPlannerView, HomeBudgetPreviewCard } from './components/BudgetPlannerView';
 import { CategoryDropdown } from './components/CategoryDropdown';
+import { CategoryManagerSection } from './components/CategoryFormModal';
 import { ExpenseAnalyticsView, HomeExpenseChartPreviewCard } from './components/ExpenseAnalyticsView';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
 import { RupiahInput } from './components/RupiahInput';
@@ -573,6 +574,78 @@ export default function App() {
     }));
     setToast({ message: `Kategori "${cat.name}" ditambahkan` });
     return created;
+  };
+
+  const handleUpdateCategory = (updated: Category) => {
+    setState((prev) => {
+      const previous = prev.categories.find((c) => c.id === updated.id);
+      return {
+        ...prev,
+        categories: prev.categories.map((c) => (c.id === updated.id ? updated : c)),
+        budgetSettings: {
+          ...prev.budgetSettings,
+          allocations: prev.budgetSettings.allocations.map((alloc) =>
+            alloc.categoryId === updated.id
+              ? {
+                  ...alloc,
+                  name:
+                    previous && alloc.name.trim() === previous.name.trim()
+                      ? updated.name
+                      : alloc.name,
+                  iconKey: updated.iconKey,
+                  colorHex: updated.colorHex,
+                }
+              : alloc
+          ),
+        },
+      };
+    });
+    setToast({ message: `Kategori "${updated.name}" diperbarui` });
+  };
+
+  const handleDeleteCategory = (categoryId: number) => {
+    const target = state.categories.find((c) => c.id === categoryId);
+    if (!target) return;
+    const childIds = state.categories.filter((c) => c.parentId === categoryId).map((c) => c.id);
+    const deletedSet = new Set<number>([categoryId, ...childIds]);
+
+    setState((prev) => ({
+      ...prev,
+      categories: prev.categories.filter((c) => !deletedSet.has(c.id)),
+      transactions: prev.transactions.map((tx) => {
+        const hasDeletedSplit = tx.splits.some((sp) => deletedSet.has(sp.categoryId));
+        return {
+          ...tx,
+          categoryId: tx.categoryId != null && deletedSet.has(tx.categoryId) ? undefined : tx.categoryId,
+          subCategoryId:
+            tx.subCategoryId != null && deletedSet.has(tx.subCategoryId) ? undefined : tx.subCategoryId,
+          splits: hasDeletedSplit ? [] : tx.splits,
+        };
+      }),
+      recurringRules: prev.recurringRules.map((rule) => ({
+        ...rule,
+        categoryId:
+          rule.categoryId != null && deletedSet.has(rule.categoryId) ? undefined : rule.categoryId,
+        subCategoryId:
+          rule.subCategoryId != null && deletedSet.has(rule.subCategoryId) ? undefined : rule.subCategoryId,
+      })),
+      budgetSettings: {
+        ...prev.budgetSettings,
+        salaryCategoryId:
+          prev.budgetSettings.salaryCategoryId != null &&
+          deletedSet.has(prev.budgetSettings.salaryCategoryId)
+            ? null
+            : prev.budgetSettings.salaryCategoryId,
+        allocations: prev.budgetSettings.allocations.map((alloc) =>
+          alloc.categoryId != null && deletedSet.has(alloc.categoryId)
+            ? { ...alloc, categoryId: undefined }
+            : alloc
+        ),
+      },
+    }));
+
+    setFilterCategoryIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+    setToast({ message: `Kategori "${target.name}" dihapus` });
   };
 
   const handleRunDueRecurring = () => {
@@ -1510,6 +1583,13 @@ export default function App() {
 
         {activeTab === 'settings' && (
           <div className="space-y-6">
+            <CategoryManagerSection
+              categories={state.categories}
+              onCreateCategory={handleCreateCategory}
+              onUpdateCategory={handleUpdateCategory}
+              onDeleteCategory={handleDeleteCategory}
+            />
+
             <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
               <div>
                 <h1 className="text-xl font-bold text-slate-900">Import &amp; Export Data Keuangan</h1>
@@ -1879,6 +1959,8 @@ export default function App() {
           openScanOnStart={modalConfig.openScan}
           onClose={() => setModalConfig({ open: false, editingTx: null, initialType: 'EXPENSE', openScan: false })}
           onCreateCategory={handleCreateCategory}
+          onUpdateCategory={handleUpdateCategory}
+          onDeleteCategory={handleDeleteCategory}
           onSave={handleSaveTransaction}
         />
       )}

@@ -21,6 +21,12 @@ interface AutomationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProduct(item: ProductCatalogEntity): Long
 
+    @Query("DELETE FROM product_catalog_items WHERE id = :id")
+    suspend fun deleteProductById(id: Long)
+
+    @Query("DELETE FROM product_catalog_items")
+    suspend fun deleteAllProducts()
+
     @Query("SELECT * FROM notification_rules WHERE isEnabled = 1 ORDER BY priority DESC, id ASC")
     suspend fun getEnabledNotificationRules(): List<NotificationRuleEntity>
 
@@ -33,6 +39,12 @@ interface AutomationDao {
     @Update
     suspend fun updateNotificationRule(rule: NotificationRuleEntity)
 
+    @Query("DELETE FROM notification_rules WHERE id = :id")
+    suspend fun deleteNotificationRuleById(id: Long)
+
+    @Query("DELETE FROM notification_rules")
+    suspend fun deleteAllNotificationRules()
+
     @Query(
         """
         SELECT COUNT(*) FROM notification_logs
@@ -43,4 +55,7 @@ interface AutomationDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertNotificationLog(log: NotificationLogEntity): Long
+
+    @Query("DELETE FROM notification_logs")
+    suspend fun deleteAllNotificationLogs()
 }

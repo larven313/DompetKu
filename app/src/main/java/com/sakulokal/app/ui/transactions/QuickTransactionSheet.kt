@@ -45,6 +45,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -61,7 +63,6 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -109,6 +110,8 @@ import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.usecase.RecurringInputConfig
 import com.sakulokal.app.service.ReceiptScannerHelper
 import com.sakulokal.app.service.ScannedReceiptDraft
+import com.sakulokal.app.ui.components.CategoryDeleteConfirmDialog
+import com.sakulokal.app.ui.components.CategoryEditorDialog
 import com.sakulokal.app.ui.theme.CategoryIconCatalog
 import com.sakulokal.app.ui.theme.RupiahVisualTransformation
 import kotlinx.coroutines.launch
@@ -133,6 +136,7 @@ fun QuickTransactionSheet(
     openReceiptScanOnStart: Boolean = false,
     onDismiss: () -> Unit,
     onSaveCustomCategory: (Category, (Long) -> Unit) -> Unit,
+    onDeleteCategory: (Long, String) -> Unit,
     onSave: (Transaction, RecurringInputConfig?) -> Unit
 ) {
     val context = LocalContext.current
@@ -193,9 +197,17 @@ fun QuickTransactionSheet(
         )
     }
 
-    val subCategoriesForSelected = remember(categories, selectedCategoryId) {
-        if (selectedCategoryId == null) emptyList()
-        else categories.filter { it.parentId == selectedCategoryId }
+    val activeParent = remember(parentCategories, selectedCategoryId) {
+        parentCategories.firstOrNull { it.id == selectedCategoryId } ?: parentCategories.firstOrNull()
+    }
+
+    val subCategoriesForSelected = remember(categories, activeParent?.id) {
+        if (activeParent == null) emptyList()
+        else categories.filter { it.parentId == activeParent.id }
+    }
+
+    val activeSubCategoryId = remember(subCategoriesForSelected, selectedSubCategoryId) {
+        subCategoriesForSelected.firstOrNull { it.id == selectedSubCategoryId }?.id
     }
 
     var occurredAtMillis by remember(existing?.id) {
@@ -248,9 +260,11 @@ fun QuickTransactionSheet(
     var isScanning by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
-    // State Tambah Kategori / Sub-Kategori Custom
+    // State Tambah / Ubah / Hapus Kategori & Sub-Kategori
     var customCategoryParentId by remember { mutableStateOf<Long?>(null) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
+    var editingCategoryTarget by remember { mutableStateOf<Category?>(null) }
+    var deletingCategoryTarget by remember { mutableStateOf<Category?>(null) }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -726,6 +740,12 @@ fun QuickTransactionSheet(
                                 destinationWalletId = wallets.firstOrNull { it.id != wallet.id }?.id
                             }
                         },
+                        leadingIcon = {
+                            com.sakulokal.app.ui.components.WalletBrandBadge(
+                                wallet = wallet,
+                                size = 20.dp
+                            )
+                        },
                         label = {
                             Text("${wallet.name} (${IndonesianFormatters.formatRupiah(wallet.balanceIdr)})")
                         }
@@ -751,6 +771,12 @@ fun QuickTransactionSheet(
                             FilterChip(
                                 selected = destinationWalletId == wallet.id,
                                 onClick = { destinationWalletId = wallet.id },
+                                leadingIcon = {
+                                    com.sakulokal.app.ui.components.WalletBrandBadge(
+                                        wallet = wallet,
+                                        size = 20.dp
+                                    )
+                                },
                                 label = { Text(wallet.name) }
                             )
                         }
@@ -832,7 +858,6 @@ fun QuickTransactionSheet(
                 }
 
                 if (!isSplitEnabled) {
-                    val activeParent = parentCategories.firstOrNull { it.id == selectedCategoryId }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -851,7 +876,9 @@ fun QuickTransactionSheet(
                                 onSelect = { nextId ->
                                     selectedCategoryId = nextId
                                     selectedSubCategoryId = null
-                                }
+                                },
+                                onEditItem = { cat -> editingCategoryTarget = cat },
+                                onDeleteItem = { cat -> deletingCategoryTarget = cat }
                             )
 
                             CategoryDropdownField(
@@ -867,7 +894,7 @@ fun QuickTransactionSheet(
                                 },
                                 allowEmptyOptionLabel = "Hanya Kategori Utama (Tanpa Sub-Kategori)",
                                 options = subCategoriesForSelected,
-                                selectedId = selectedSubCategoryId,
+                                selectedId = activeSubCategoryId,
                                 enabled = activeParent != null,
                                 trailingActionLabel = if (activeParent != null) "Sub-Kategori" else null,
                                 onTrailingActionClick = {
@@ -876,7 +903,9 @@ fun QuickTransactionSheet(
                                 },
                                 onSelect = { nextSubId ->
                                     selectedSubCategoryId = nextSubId
-                                }
+                                },
+                                onEditItem = { sub -> editingCategoryTarget = sub },
+                                onDeleteItem = { sub -> deletingCategoryTarget = sub }
                             )
                         }
                     }
@@ -1154,8 +1183,8 @@ fun QuickTransactionSheet(
                     val recurringConfig = if (!isEditing && isRecurring) {
                         val fallbackTitle = cleanMerchantTitle.ifBlank {
                             note.trim().ifBlank {
-                                categories.find { it.id == selectedSubCategoryId }?.name
-                                    ?: categories.find { it.id == selectedCategoryId }?.name
+                                categories.find { it.id == activeSubCategoryId }?.name
+                                    ?: categories.find { it.id == activeParent?.id }?.name
                                     ?: if (selectedType == TransactionType.TRANSFER) "Transfer Rutin" else "Transaksi Berulang"
                             }
                         }
@@ -1177,8 +1206,8 @@ fun QuickTransactionSheet(
                             interestOrFeeIdr = feeIdr,
                             sourceWalletId = sourceWalletId,
                             destinationWalletId = if (selectedType == TransactionType.TRANSFER) destinationWalletId else null,
-                            categoryId = if (!isSplitEnabled && selectedType != TransactionType.TRANSFER) selectedCategoryId else null,
-                            subCategoryId = if (!isSplitEnabled && selectedType != TransactionType.TRANSFER) selectedSubCategoryId else null,
+                            categoryId = if (!isSplitEnabled && selectedType != TransactionType.TRANSFER) activeParent?.id else null,
+                            subCategoryId = if (!isSplitEnabled && selectedType != TransactionType.TRANSFER) activeSubCategoryId else null,
                             occurredAt = occurredAtMillis,
                             merchantName = cleanMerchantTitle,
                             note = note.trim(),
@@ -1229,23 +1258,60 @@ fun QuickTransactionSheet(
         }
     }
 
-    if (showAddCategoryDialog) {
-        val parentCat = categories.find { it.id == customCategoryParentId }
-        CustomCategoryDialog(
-            kind = if (selectedType == TransactionType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE,
+    if (showAddCategoryDialog || editingCategoryTarget != null) {
+        val editTarget = editingCategoryTarget
+        val parentCat = if (editTarget != null) {
+            editTarget.parentId?.let { pid -> categories.find { it.id == pid } }
+        } else {
+            categories.find { it.id == customCategoryParentId }
+        }
+        CategoryEditorDialog(
+            kind = editTarget?.kind ?: if (selectedType == TransactionType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE,
             parentCategory = parentCat,
-            onDismiss = { showAddCategoryDialog = false },
-            onSave = { newCategory ->
-                onSaveCustomCategory(newCategory) { savedId ->
-                    if (newCategory.parentId == null) {
-                        selectedCategoryId = savedId
-                        selectedSubCategoryId = null
-                    } else {
-                        selectedCategoryId = newCategory.parentId
-                        selectedSubCategoryId = savedId
+            initialCategory = editTarget,
+            onDismiss = {
+                showAddCategoryDialog = false
+                editingCategoryTarget = null
+            },
+            onSave = { savedCategory ->
+                onSaveCustomCategory(savedCategory) { savedId ->
+                    if (editTarget == null) {
+                        if (savedCategory.parentId == null) {
+                            selectedCategoryId = savedId
+                            selectedSubCategoryId = null
+                        } else {
+                            selectedCategoryId = savedCategory.parentId
+                            selectedSubCategoryId = savedId
+                        }
                     }
                 }
                 showAddCategoryDialog = false
+                editingCategoryTarget = null
+            }
+        )
+    }
+
+    deletingCategoryTarget?.let { target ->
+        val subCount = if (target.parentId == null) {
+            categories.count { it.parentId == target.id }
+        } else {
+            0
+        }
+        CategoryDeleteConfirmDialog(
+            category = target,
+            subCategoryCount = subCount,
+            onDismiss = { deletingCategoryTarget = null },
+            onConfirm = {
+                onDeleteCategory(target.id, target.name)
+                if (selectedSubCategoryId == target.id) {
+                    selectedSubCategoryId = null
+                }
+                if (selectedCategoryId == target.id) {
+                    val remainingParents = parentCategories.filter { it.id != target.id }
+                    selectedCategoryId = remainingParents.firstOrNull()?.id
+                    selectedSubCategoryId = null
+                }
+                deletingCategoryTarget = null
             }
         )
     }
@@ -1261,7 +1327,9 @@ private fun CategoryDropdownField(
     allowEmptyOptionLabel: String? = null,
     enabled: Boolean = true,
     trailingActionLabel: String? = null,
-    onTrailingActionClick: (() -> Unit)? = null
+    onTrailingActionClick: (() -> Unit)? = null,
+    onEditItem: ((Category) -> Unit)? = null,
+    onDeleteItem: ((Category) -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedOption = remember(options, selectedId) {
@@ -1438,13 +1506,50 @@ private fun CategoryDropdownField(
                             )
                         },
                         trailingIcon = {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Terpilih",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Terpilih",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                if (onEditItem != null) {
+                                    IconButton(
+                                        onClick = {
+                                            expanded = false
+                                            onEditItem(cat)
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Ubah ${cat.name}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                if (onDeleteItem != null) {
+                                    IconButton(
+                                        onClick = {
+                                            expanded = false
+                                            onDeleteItem(cat)
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Hapus ${cat.name}",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         },
                         onClick = {
@@ -1456,293 +1561,4 @@ private fun CategoryDropdownField(
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CustomCategoryDialog(
-    kind: CategoryKind,
-    parentCategory: Category?,
-    onDismiss: () -> Unit,
-    onSave: (Category) -> Unit
-) {
-    val context = LocalContext.current
-    var name by remember { mutableStateOf("") }
-    var useCustomImport by remember { mutableStateOf(false) }
-    var selectedIconKey by remember {
-        val fallback = if (kind == CategoryKind.INCOME) "salary" else "category"
-        val parentKey = parentCategory?.iconKey
-        mutableStateOf(
-            if (parentKey != null && !CategoryIconCatalog.isCustomIcon(parentKey)) parentKey else fallback
-        )
-    }
-    var customImportedIconKey by remember { mutableStateOf<String?>(null) }
-    var iconImportError by remember { mutableStateOf<String?>(null) }
-    var selectedColorHex by remember {
-        mutableLongStateOf(parentCategory?.colorHex ?: CategoryIconCatalog.colorPalette.first())
-    }
-
-    val iconPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            val savedPathKey = CategoryIconCatalog.saveCustomIconFromUri(context, uri)
-            if (savedPathKey != null) {
-                customImportedIconKey = savedPathKey
-                iconImportError = null
-            } else {
-                iconImportError = "Gagal membaca gambar ikon. Gunakan file PNG, JPG, atau WebP."
-            }
-        }
-    }
-
-    val activeColor = CategoryIconCatalog.colorFromHex(selectedColorHex)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                if (parentCategory == null) "Tambah Kategori Custom"
-                else "Tambah Sub-Kategori di ${parentCategory.name}"
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = {
-                        Text(
-                            if (parentCategory == null) "Nama Kategori (misal: Pendidikan)"
-                            else "Nama Sub-Kategori (misal: Listrik, Sewa)"
-                        )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text("Pilih Sumber Ikon", style = MaterialTheme.typography.labelMedium)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Surface(
-                            onClick = {
-                                useCustomImport = false
-                                iconImportError = null
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (!useCustomImport) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = "Dari Koleksi",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (!useCustomImport) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Surface(
-                            onClick = {
-                                useCustomImport = true
-                                iconImportError = null
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (useCustomImport) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = "Impor Ikon",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (useCustomImport) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (!useCustomImport) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CategoryIconCatalog.iconOptions.forEach { option ->
-                            val active = selectedIconKey == option.key
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (active) activeColor.copy(alpha = 0.18f)
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                                    .border(
-                                        width = if (active) 2.dp else 0.dp,
-                                        color = if (active) activeColor else Color.Transparent,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { selectedIconKey = option.key }
-                            ) {
-                                Icon(
-                                    imageVector = option.icon,
-                                    contentDescription = option.label,
-                                    tint = if (active) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(activeColor.copy(alpha = 0.16f))
-                                        .border(1.5.dp, activeColor, CircleShape)
-                                ) {
-                                    CategoryIconCatalog.CategoryIconGlyph(
-                                        iconKey = customImportedIconKey ?: selectedIconKey,
-                                        tint = activeColor,
-                                        modifier = Modifier.size(
-                                            if (customImportedIconKey != null) 42.dp else 22.dp
-                                        )
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (customImportedIconKey != null) {
-                                            "Ikon custom siap dipakai"
-                                        } else {
-                                            "Pilih gambar / file ikon"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Ambil file PNG, JPG, atau WebP hasil ekspor dari perangkat.",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = { iconPickerLauncher.launch("image/*") },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (customImportedIconKey != null) "Ganti File Ikon" else "Pilih / Impor File Ikon")
-                            }
-                            if (iconImportError != null) {
-                                Text(
-                                    text = iconImportError!!,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text("Pilih Warna", style = MaterialTheme.typography.labelMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CategoryIconCatalog.colorPalette.forEach { hex ->
-                        val active = selectedColorHex == hex
-                        val color = CategoryIconCatalog.colorFromHex(hex)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .border(
-                                    width = if (active) 3.dp else 0.dp,
-                                    color = if (active) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                    shape = CircleShape
-                                )
-                                .clickable { selectedColorHex = hex }
-                        ) {
-                            if (active) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Warna terpilih",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            val canSave = name.trim().isNotEmpty() && (!useCustomImport || customImportedIconKey != null)
-            Button(
-                onClick = {
-                    val finalKey = if (useCustomImport && customImportedIconKey != null) {
-                        customImportedIconKey!!
-                    } else {
-                        selectedIconKey
-                    }
-                    if (name.trim().isNotEmpty()) {
-                        onSave(
-                            Category(
-                                name = name.trim(),
-                                parentId = parentCategory?.id,
-                                kind = parentCategory?.kind ?: kind,
-                                iconKey = finalKey,
-                                colorHex = selectedColorHex,
-                                isDefault = false
-                            )
-                        )
-                    }
-                },
-                enabled = canSave
-            ) {
-                Text("Simpan")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Batal")
-            }
-        }
-    )
 }

@@ -2,16 +2,12 @@ import React, { useMemo, useState } from 'react';
 import {
   AddIcon,
   BackspaceIcon,
-  CATEGORY_COLOR_PALETTE,
-  CATEGORY_ICON_OPTIONS,
   CalendarIcon,
-  CategorySvgIcon,
-  CheckIcon,
   QrCodeScannerIcon,
   RepeatIcon,
-  fileToCustomIconDataUrl,
 } from './Icons';
 import { CategoryDropdown } from './CategoryDropdown';
+import { CategoryDeleteConfirmModal, CategoryFormModal } from './CategoryFormModal';
 import { RupiahInput } from './RupiahInput';
 import {
   evaluateMiniCalculator,
@@ -44,6 +40,8 @@ interface QuickTransactionModalProps {
   openScanOnStart?: boolean;
   onClose: () => void;
   onCreateCategory: (cat: Omit<Category, 'id'>) => Category;
+  onUpdateCategory: (cat: Category) => void;
+  onDeleteCategory: (categoryId: number) => void;
   onSave: (tx: Omit<Transaction, 'id'>, existingId?: number, recurring?: RecurringConfigInput) => void;
 }
 
@@ -65,6 +63,8 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
   openScanOnStart = false,
   onClose,
   onCreateCategory,
+  onUpdateCategory,
+  onDeleteCategory,
   onSave,
 }) => {
   const isEditing = Boolean(initialTransaction);
@@ -106,13 +106,13 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
     return categories.filter((c) => !c.parentId && c.kind === kind);
   }, [categories, type]);
 
-  const [categoryId, setCategoryId] = useState<number>(() => {
+  const [categoryId, setCategoryId] = useState<number | undefined>(() => {
     if (initialTransaction?.categoryId != null) return initialTransaction.categoryId;
     if (initialCategoryId != null) {
       const target = categories.find((c) => c.id === initialCategoryId);
       if (target) return target.parentId ?? target.id;
     }
-    return categories.find((c) => !c.parentId && c.kind === (type === 'INCOME' ? 'INCOME' : 'EXPENSE'))?.id ?? 1;
+    return categories.find((c) => !c.parentId && c.kind === (type === 'INCOME' ? 'INCOME' : 'EXPENSE'))?.id;
   });
   const [subCategoryId, setSubCategoryId] = useState<number | undefined>(() => {
     if (initialTransaction?.subCategoryId != null) return initialTransaction.subCategoryId;
@@ -123,10 +123,24 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
     return undefined;
   });
 
+  const activeCategoryId = useMemo(() => {
+    if (categoryId != null && parentCategories.some((c) => c.id === categoryId)) {
+      return categoryId;
+    }
+    return parentCategories[0]?.id;
+  }, [categoryId, parentCategories]);
+
   const subCategories = useMemo(
-    () => categories.filter((c) => c.parentId === categoryId),
-    [categories, categoryId]
+    () => (activeCategoryId != null ? categories.filter((c) => c.parentId === activeCategoryId) : []),
+    [categories, activeCategoryId]
   );
+
+  const activeSubCategoryId = useMemo(() => {
+    if (subCategoryId != null && subCategories.some((c) => c.id === subCategoryId)) {
+      return subCategoryId;
+    }
+    return undefined;
+  }, [subCategoryId, subCategories]);
 
   const [occurredAt, setOccurredAt] = useState<number>(
     () => initialTransaction?.occurredAt ?? Date.now()
@@ -167,13 +181,11 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
   const [showScanPanel, setShowScanPanel] = useState(openScanOnStart && !isEditing && type === 'EXPENSE');
   const [pendingScan, setPendingScan] = useState<PendingScanDraft | null>(null);
 
-  const [showCategoryModal, setShowCategoryModal] = useState<{ parentId: number | null } | null>(null);
-  const [newCatName, setNewCatName] = useState('');
-  const [newCatIcon, setNewCatIcon] = useState('category');
-  const [newCatIconMode, setNewCatIconMode] = useState<'PRESET' | 'CUSTOM'>('PRESET');
-  const [newCatCustomIcon, setNewCatCustomIcon] = useState<string>('');
-  const [newCatIconError, setNewCatIconError] = useState<string | null>(null);
-  const [newCatColor, setNewCatColor] = useState(CATEGORY_COLOR_PALETTE[0]);
+  const [showCategoryModal, setShowCategoryModal] = useState<{
+    parentId: number | null;
+    editing?: Category | null;
+  } | null>(null);
+  const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<Category | null>(null);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -279,8 +291,8 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
         interestOrFeeIdr: adminFee,
         sourceWalletId,
         destinationWalletId: type === 'TRANSFER' ? destWalletId : undefined,
-        categoryId: !useSplit && type !== 'TRANSFER' ? categoryId : undefined,
-        subCategoryId: !useSplit && type !== 'TRANSFER' ? subCategoryId : undefined,
+        categoryId: !useSplit && type !== 'TRANSFER' ? activeCategoryId : undefined,
+        subCategoryId: !useSplit && type !== 'TRANSFER' ? activeSubCategoryId : undefined,
         occurredAt,
         merchantName: type === 'TRANSFER' ? merchantName.trim() : '',
         note: note.trim(),
@@ -640,25 +652,19 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
                   label={type === 'INCOME' ? 'Kategori Pemasukan' : 'Kategori Pengeluaran'}
                   placeholder="Pilih kategori"
                   options={parentCategories}
-                  selectedId={categoryId}
+                  selectedId={activeCategoryId}
                   onChange={(nextId) => {
                     if (nextId != null) {
                       setCategoryId(nextId);
                       setSubCategoryId(undefined);
                     }
                   }}
+                  onEditItem={(cat) => setShowCategoryModal({ parentId: null, editing: cat })}
+                  onDeleteItem={(cat) => setDeleteCategoryTarget(cat)}
                   actionButton={
                     <button
                       type="button"
-                      onClick={() => {
-                        setNewCatName('');
-                        setNewCatIcon(type === 'INCOME' ? 'salary' : 'category');
-                        setNewCatIconMode('PRESET');
-                        setNewCatCustomIcon('');
-                        setNewCatIconError(null);
-                        setNewCatColor(CATEGORY_COLOR_PALETTE[1]);
-                        setShowCategoryModal({ parentId: null });
-                      }}
+                      onClick={() => setShowCategoryModal({ parentId: null, editing: null })}
                       className="min-h-[32px] px-2 rounded-lg text-xs font-semibold text-emerald-700 hover:bg-emerald-100/70 flex items-center gap-1"
                     >
                       <AddIcon size={13} />
@@ -669,35 +675,27 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
 
                 <CategoryDropdown
                   label={`Sub-Kategori ${
-                    parentCategories.find((c) => c.id === categoryId)?.name ?? ''
+                    parentCategories.find((c) => c.id === activeCategoryId)?.name ?? ''
                   } (Opsional)`}
                   placeholder="Hanya Kategori Utama (Tanpa Sub-Kategori)"
                   allowEmptyOptionLabel="Hanya Kategori Utama (Tanpa Sub-Kategori)"
+                  disabled={activeCategoryId == null}
                   options={subCategories}
-                  selectedId={subCategoryId}
+                  selectedId={activeSubCategoryId}
                   onChange={(nextSubId) => setSubCategoryId(nextSubId)}
+                  onEditItem={(sub) => setShowCategoryModal({ parentId: activeCategoryId ?? null, editing: sub })}
+                  onDeleteItem={(sub) => setDeleteCategoryTarget(sub)}
                   actionButton={
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const parent = parentCategories.find((c) => c.id === categoryId);
-                        setNewCatName('');
-                        setNewCatIcon(
-                          parent?.iconKey && !parent.iconKey.startsWith('data:image/')
-                            ? parent.iconKey
-                            : 'category'
-                        );
-                        setNewCatIconMode('PRESET');
-                        setNewCatCustomIcon('');
-                        setNewCatIconError(null);
-                        setNewCatColor(parent?.colorHex ?? CATEGORY_COLOR_PALETTE[0]);
-                        setShowCategoryModal({ parentId: categoryId });
-                      }}
-                      className="min-h-[32px] px-2 rounded-lg text-xs font-semibold text-emerald-700 hover:bg-emerald-100/70 flex items-center gap-1"
-                    >
-                      <AddIcon size={13} />
-                      <span>Sub-Kategori</span>
-                    </button>
+                    activeCategoryId != null ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowCategoryModal({ parentId: activeCategoryId, editing: null })}
+                        className="min-h-[32px] px-2 rounded-lg text-xs font-semibold text-emerald-700 hover:bg-emerald-100/70 flex items-center gap-1"
+                      >
+                        <AddIcon size={13} />
+                        <span>Sub-Kategori</span>
+                      </button>
+                    ) : undefined
                   }
                 />
               </div>
@@ -877,205 +875,67 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
         </button>
       </form>
 
-      {/* Dialog Tambah Kategori / Sub-Kategori Custom */}
+      {/* Dialog Tambah / Ubah Kategori & Sub-Kategori */}
       {showCategoryModal && (
-        <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
-            <h3 className="text-base font-bold text-slate-900">
-              {showCategoryModal.parentId == null
-                ? 'Buat Kategori Custom'
-                : `Tambah Sub-Kategori di ${
-                    categories.find((c) => c.id === showCategoryModal.parentId)?.name ?? ''
-                  }`}
-            </h3>
-            <input
-              type="text"
-              value={newCatName}
-              onChange={(e) => setNewCatName(e.target.value)}
-              placeholder={
-                showCategoryModal.parentId == null
-                  ? 'Nama kategori (misal: Pendidikan)'
-                  : 'Nama sub-kategori (misal: Listrik, Sewa)'
+        <CategoryFormModal
+          kind={type === 'INCOME' ? 'INCOME' : 'EXPENSE'}
+          parentCategory={
+            showCategoryModal.parentId != null
+              ? categories.find((c) => c.id === showCategoryModal.parentId)
+              : undefined
+          }
+          initialCategory={showCategoryModal.editing}
+          onDismiss={() => setShowCategoryModal(null)}
+          onSave={(data) => {
+            if (data.id != null) {
+              onUpdateCategory({
+                id: data.id,
+                name: data.name,
+                parentId: data.parentId,
+                kind: data.kind,
+                iconKey: data.iconKey,
+                colorHex: data.colorHex,
+                isDefault: data.isDefault,
+              });
+            } else {
+              const created = onCreateCategory({
+                name: data.name,
+                parentId: data.parentId,
+                kind: data.kind,
+                iconKey: data.iconKey,
+                colorHex: data.colorHex,
+                isDefault: false,
+              });
+              if (created.parentId == null) {
+                setCategoryId(created.id);
+                setSubCategoryId(undefined);
+              } else {
+                setCategoryId(created.parentId);
+                setSubCategoryId(created.id);
               }
-              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm"
-            />
+            }
+            setShowCategoryModal(null);
+          }}
+        />
+      )}
 
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-medium text-slate-600">Ikon Kategori</p>
-                <div className="grid grid-cols-2 gap-1 bg-slate-100 p-0.5 rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewCatIconMode('PRESET');
-                      setNewCatIconError(null);
-                    }}
-                    className={`min-h-[28px] px-2.5 rounded-md text-[11px] font-semibold transition-colors ${
-                      newCatIconMode === 'PRESET'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Dari Koleksi
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewCatIconMode('CUSTOM');
-                      setNewCatIconError(null);
-                    }}
-                    className={`min-h-[28px] px-2.5 rounded-md text-[11px] font-semibold transition-colors ${
-                      newCatIconMode === 'CUSTOM'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Impor Ikon Sendiri
-                  </button>
-                </div>
-              </div>
-
-              {newCatIconMode === 'PRESET' ? (
-                <div className="grid grid-cols-8 gap-1.5">
-                  {CATEGORY_ICON_OPTIONS.map((opt) => {
-                    const active = newCatIcon === opt.key;
-                    return (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => setNewCatIcon(opt.key)}
-                        title={opt.label}
-                        style={{
-                          backgroundColor: active ? `${newCatColor}22` : undefined,
-                          color: active ? newCatColor : undefined,
-                          borderColor: active ? newCatColor : undefined,
-                        }}
-                        className={`h-10 w-10 rounded-full border flex items-center justify-center ${
-                          active ? '' : 'border-slate-200 text-slate-600'
-                        }`}
-                      >
-                        <CategorySvgIcon iconKey={opt.key} size={17} />
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
-                  <div className="flex items-center gap-3">
-                    <span
-                      style={{
-                        backgroundColor: `${newCatColor}20`,
-                        color: newCatColor,
-                        borderColor: newCatColor,
-                      }}
-                      className="h-12 w-12 rounded-full border flex items-center justify-center shrink-0 overflow-hidden"
-                    >
-                      <CategorySvgIcon
-                        iconKey={newCatCustomIcon || newCatIcon}
-                        size={newCatCustomIcon ? 42 : 22}
-                      />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-slate-800">
-                        {newCatCustomIcon ? 'Ikon custom siap dipakai' : 'Unggah / impor ikon dari file'}
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Mendukung file PNG, JPG, WebP, atau SVG hasil ekspor.
-                      </p>
-                    </div>
-                  </div>
-                  <label className="w-full min-h-[42px] px-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold flex items-center justify-center cursor-pointer transition-colors">
-                    <span>{newCatCustomIcon ? 'Ganti File Ikon' : 'Pilih File Ikon (PNG / SVG / JPG)'}</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/svg+xml,image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = '';
-                        if (!file) return;
-                        try {
-                          setNewCatIconError(null);
-                          const dataUrl = await fileToCustomIconDataUrl(file);
-                          setNewCatCustomIcon(dataUrl);
-                        } catch (err) {
-                          setNewCatIconError(
-                            err instanceof Error ? err.message : 'Gagal memproses file ikon'
-                          );
-                        }
-                      }}
-                    />
-                  </label>
-                  {newCatIconError && <p className="text-xs text-rose-700">{newCatIconError}</p>}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <p className="text-xs font-medium text-slate-600 mb-2">Pilih Warna</p>
-              <div className="flex flex-wrap gap-2">
-                {CATEGORY_COLOR_PALETTE.map((hex) => {
-                  const active = newCatColor === hex;
-                  return (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => setNewCatColor(hex)}
-                      style={{ backgroundColor: hex }}
-                      className={`h-8 w-8 rounded-full flex items-center justify-center text-white ${
-                        active ? 'ring-2 ring-offset-2 ring-slate-900' : ''
-                      }`}
-                    >
-                      {active && <CheckIcon />}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowCategoryModal(null)}
-                className="min-h-[44px] px-4 rounded-xl border border-slate-200 text-sm"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={
-                  !newCatName.trim() || (newCatIconMode === 'CUSTOM' && !newCatCustomIcon)
-                }
-                onClick={() => {
-                  const parentCat =
-                    showCategoryModal.parentId != null
-                      ? categories.find((c) => c.id === showCategoryModal.parentId)
-                      : undefined;
-                  const finalIconKey =
-                    newCatIconMode === 'CUSTOM' && newCatCustomIcon ? newCatCustomIcon : newCatIcon;
-                  const created = onCreateCategory({
-                    name: newCatName.trim(),
-                    parentId: showCategoryModal.parentId,
-                    kind: parentCat?.kind ?? (type === 'INCOME' ? 'INCOME' : 'EXPENSE'),
-                    iconKey: finalIconKey,
-                    colorHex: newCatColor,
-                    isDefault: false,
-                  });
-                  if (created.parentId == null) {
-                    setCategoryId(created.id);
-                    setSubCategoryId(undefined);
-                  } else {
-                    setCategoryId(created.parentId);
-                    setSubCategoryId(created.id);
-                  }
-                  setShowCategoryModal(null);
-                }}
-                className="min-h-[44px] px-4 rounded-xl bg-emerald-700 disabled:bg-slate-300 text-white text-sm font-semibold"
-              >
-                Simpan
-              </button>
-            </div>
-          </div>
-        </div>
+      {deleteCategoryTarget && (
+        <CategoryDeleteConfirmModal
+          category={deleteCategoryTarget}
+          subCategoryCount={categories.filter((c) => c.parentId === deleteCategoryTarget.id).length}
+          onCancel={() => setDeleteCategoryTarget(null)}
+          onConfirm={() => {
+            const deletedId = deleteCategoryTarget.id;
+            if (categoryId === deletedId) {
+              setCategoryId(undefined);
+              setSubCategoryId(undefined);
+            } else if (subCategoryId === deletedId) {
+              setSubCategoryId(undefined);
+            }
+            onDeleteCategory(deletedId);
+            setDeleteCategoryTarget(null);
+          }}
+        />
       )}
     </div>
   );

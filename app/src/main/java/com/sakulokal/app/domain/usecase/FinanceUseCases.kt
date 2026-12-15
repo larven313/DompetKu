@@ -1,9 +1,12 @@
 package com.sakulokal.app.domain.usecase
 
+import com.sakulokal.app.domain.ai.AiSummarySchedulerPolicy
 import com.sakulokal.app.domain.calculator.AccountingRules
 import com.sakulokal.app.domain.calculator.BudgetCalculator
 import com.sakulokal.app.domain.calculator.RecurringScheduleCalculator
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.model.AiPeriodType
+import com.sakulokal.app.domain.model.AiSummaryRecord
 import com.sakulokal.app.domain.model.BudgetSettings
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.CustomIntervalUnit
@@ -22,54 +25,63 @@ import javax.inject.Inject
 class ObserveHomeSummaryUseCase @Inject constructor(
     private val repository: FinanceRepository
 ) {
-    operator fun invoke(): Flow<HomeUiState> = combine(
-        repository.observePreferences(),
-        repository.observeWallets(),
-        repository.observeCategories(),
-        repository.observeRecurringRules(),
-        repository.observePostedTransactions(),
-        repository.observeDraftCount(),
-        repository.observeBudgetSettings()
-    ) { values ->
-        val prefs = values[0] as com.sakulokal.app.domain.model.AppPreferences
-        @Suppress("UNCHECKED_CAST")
-        val wallets = values[1] as List<com.sakulokal.app.domain.model.Wallet>
-        @Suppress("UNCHECKED_CAST")
-        val categories = values[2] as List<Category>
-        @Suppress("UNCHECKED_CAST")
-        val recurringRules = values[3] as List<RecurringRule>
-        @Suppress("UNCHECKED_CAST")
-        val posted = values[4] as List<TransactionWithDetails>
-        val draftCount = values[5] as Int
-        val budgetSettings = values[6] as BudgetSettings
+    operator fun invoke(): Flow<HomeUiState> {
+        val coreFlow = combine(
+            repository.observePreferences(),
+            repository.observeWallets(),
+            repository.observeCategories(),
+            repository.observeRecurringRules(),
+            repository.observePostedTransactions()
+        ) { prefs, wallets, categories, rules, posted ->
+            CoreBundle(prefs, wallets, categories, rules, posted)
+        }
+        return combine(
+            coreFlow,
+            repository.observeDraftCount(),
+            repository.observeBudgetSettings(),
+            repository.observeAiSummaries()
+        ) { core, draftCount, budgetSettings, aiSummaries ->
+            val (startMillis, endMillis) = IndonesianFormatters.currentCycleBounds(core.prefs.cycleStartDay)
+            val postedTxs = core.posted.map { it.transaction }
+            val summary = AccountingRules.calculateCashflowSummary(
+                transactions = postedTxs,
+                wallets = core.wallets,
+                cycleStartMillis = startMillis,
+                cycleEndMillis = endMillis
+            )
+            val budgetSummary = BudgetCalculator.calculateBudgetSummary(
+                transactions = postedTxs,
+                wallets = core.wallets,
+                categories = core.categories,
+                settings = budgetSettings
+            )
+            val monthKey = AiSummarySchedulerPolicy.cacheKeyFor(AiPeriodType.MONTH)
+            val homeAi = aiSummaries.firstOrNull { it.cacheKey == monthKey }
+                ?: aiSummaries.firstOrNull { it.periodType == AiPeriodType.MONTH }
 
-        val (startMillis, endMillis) = IndonesianFormatters.currentCycleBounds(prefs.cycleStartDay)
-        val postedTxs = posted.map { it.transaction }
-        val summary = AccountingRules.calculateCashflowSummary(
-            transactions = postedTxs,
-            wallets = wallets,
-            cycleStartMillis = startMillis,
-            cycleEndMillis = endMillis
-        )
-        val budgetSummary = BudgetCalculator.calculateBudgetSummary(
-            transactions = postedTxs,
-            wallets = wallets,
-            categories = categories,
-            settings = budgetSettings
-        )
-        HomeUiState(
-            preferences = prefs,
-            summary = summary,
-            wallets = wallets,
-            categories = categories,
-            recurringRules = recurringRules,
-            recentTransactions = posted.take(8),
-            allPostedTransactions = posted,
-            draftCount = draftCount,
-            budgetSettings = budgetSettings,
-            budgetSummary = budgetSummary
-        )
+            HomeUiState(
+                preferences = core.prefs,
+                summary = summary,
+                wallets = core.wallets,
+                categories = core.categories,
+                recurringRules = core.recurringRules,
+                recentTransactions = core.posted.take(8),
+                allPostedTransactions = core.posted,
+                draftCount = draftCount,
+                budgetSettings = budgetSettings,
+                budgetSummary = budgetSummary,
+                homeAiSummary = homeAi
+            )
+        }
     }
+
+    private data class CoreBundle(
+        val prefs: com.sakulokal.app.domain.model.AppPreferences,
+        val wallets: List<com.sakulokal.app.domain.model.Wallet>,
+        val categories: List<Category>,
+        val recurringRules: List<RecurringRule>,
+        val posted: List<TransactionWithDetails>
+    )
 }
 
 data class RecurringInputConfig(
@@ -149,6 +161,14 @@ class SaveCustomCategoryUseCase @Inject constructor(
     }
 }
 
+class DeleteCategoryUseCase @Inject constructor(
+    private val repository: FinanceRepository
+) {
+    suspend operator fun invoke(categoryId: Long): Result<Int> = runCatching {
+        repository.deleteCategory(categoryId)
+    }
+}
+
 class ReconcileWalletUseCase @Inject constructor(
     private val repository: FinanceRepository
 ) {
@@ -180,6 +200,7 @@ class FilterTransactionsUseCase @Inject constructor(
 ) {
     operator fun invoke(
         transactions: List<TransactionWithDetails>,
-        filter: TransactionFilter
-    ): List<TransactionWithDetails> = repository.searchAndFilter(transactions, filter)
+        filter: TransactionFilter,
+        cycleStartDay: Int = 1
+    ): List<TransactionWithDetails> = repository.searchAndFilter(transactions, filter, cycleStartDay)
 }

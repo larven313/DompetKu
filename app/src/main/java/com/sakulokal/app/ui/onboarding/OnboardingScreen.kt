@@ -46,7 +46,7 @@ fun OnboardingScreen(
         ) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Selamat datang di SakuLokal",
+                text = "Selamat datang di DompetKu",
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(

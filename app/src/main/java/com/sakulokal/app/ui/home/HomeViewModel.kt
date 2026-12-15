@@ -8,6 +8,7 @@ import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.HomeUiState
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.repository.FinanceRepository
+import com.sakulokal.app.domain.usecase.DeleteCategoryUseCase
 import com.sakulokal.app.domain.usecase.ObserveHomeSummaryUseCase
 import com.sakulokal.app.domain.usecase.RecordTransactionUseCase
 import com.sakulokal.app.domain.usecase.RecurringInputConfig
@@ -34,6 +35,7 @@ class HomeViewModel @Inject constructor(
     private val repository: FinanceRepository,
     private val recordTransactionUseCase: RecordTransactionUseCase,
     private val saveCustomCategoryUseCase: SaveCustomCategoryUseCase,
+    private val deleteCategoryUseCase: DeleteCategoryUseCase,
     private val softDeleteTransactionUseCase: SoftDeleteTransactionUseCase,
     private val restoreTransactionUseCase: RestoreTransactionUseCase
 ) : ViewModel() {
@@ -54,6 +56,7 @@ class HomeViewModel @Inject constructor(
             if (processed > 0) {
                 _events.emit(HomeEvent.ShowMessage("$processed transaksi berulang jatuh tempo dicatat otomatis"))
             }
+            runCatching { repository.refreshDailyAiSummariesIfNeeded() }
         }
     }
 
@@ -115,13 +118,29 @@ class HomeViewModel @Inject constructor(
 
     fun saveCustomCategory(category: Category, onSaved: (Long) -> Unit = {}) {
         viewModelScope.launch {
+            val isEdit = category.id != 0L
             saveCustomCategoryUseCase(category)
                 .onSuccess { newId ->
-                    _events.emit(HomeEvent.ShowMessage("Kategori \"${category.name.trim()}\" ditambahkan"))
+                    val verb = if (isEdit) "diperbarui" else "ditambahkan"
+                    _events.emit(HomeEvent.ShowMessage("Kategori \"${category.name.trim()}\" $verb"))
                     onSaved(newId)
                 }
                 .onFailure { err ->
-                    _events.emit(HomeEvent.ShowMessage(err.message ?: "Gagal menambah kategori"))
+                    _events.emit(HomeEvent.ShowMessage(err.message ?: "Gagal menyimpan kategori"))
+                }
+        }
+    }
+
+    fun deleteCategory(categoryId: Long, categoryName: String) {
+        viewModelScope.launch {
+            deleteCategoryUseCase(categoryId)
+                .onSuccess { count ->
+                    if (count > 0) {
+                        _events.emit(HomeEvent.ShowMessage("Kategori \"$categoryName\" dihapus"))
+                    }
+                }
+                .onFailure { err ->
+                    _events.emit(HomeEvent.ShowMessage(err.message ?: "Gagal menghapus kategori"))
                 }
         }
     }

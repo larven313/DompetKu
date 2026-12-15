@@ -8,9 +8,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,16 +31,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,22 +77,53 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.sakulokal.app.domain.ai.AiAggregatePayloadBuilder
+import com.sakulokal.app.domain.ai.AiSummarySchedulerPolicy
+import com.sakulokal.app.domain.ai.LocalFinancialSummaryGenerator
 import com.sakulokal.app.domain.calculator.AnalyticsPeriod
 import com.sakulokal.app.domain.calculator.BarChartSeriesFilter
 import com.sakulokal.app.domain.calculator.CategoryExpenseSlice
 import com.sakulokal.app.domain.calculator.DailyExpensePoint
 import com.sakulokal.app.domain.calculator.ExpenseAnalyticsCalculator
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.formatter.NominalColorFormatter
+import com.sakulokal.app.domain.formatter.NominalPolarity
+import com.sakulokal.app.domain.model.AiPeriodType
+import com.sakulokal.app.domain.model.AiSummaryRecord
+import com.sakulokal.app.domain.model.BudgetSummary
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
 import com.sakulokal.app.ui.theme.CategoryIconCatalog
+import com.sakulokal.app.ui.theme.NominalNegativeDark
+import com.sakulokal.app.ui.theme.NominalNegativeLight
+import com.sakulokal.app.ui.theme.NominalPositiveDark
+import com.sakulokal.app.ui.theme.NominalPositiveLight
+import com.sakulokal.app.ui.theme.nominalColorForPolarity
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+
+private fun formatAiUpdatedTimestamp(epochMillis: Long): String {
+    val zone = ZoneId.systemDefault()
+    val todayKey = AiSummarySchedulerPolicy.dateKeyFor(System.currentTimeMillis(), zone)
+    val itemKey = AiSummarySchedulerPolicy.dateKeyFor(epochMillis, zone)
+    val timeText = Instant.ofEpochMilli(epochMillis)
+        .atZone(zone)
+        .toLocalTime()
+        .format(DateTimeFormatter.ofPattern("HH:mm", Locale("id", "ID")))
+    return if (itemKey == todayKey) {
+        "Diperbarui hari ini, $timeText"
+    } else {
+        "Diperbarui ${IndonesianFormatters.formatDateTime(epochMillis, zone)}"
+    }
+}
 
 @Composable
 fun HomeExpenseChartPreviewCard(
@@ -84,17 +132,34 @@ fun HomeExpenseChartPreviewCard(
     cycleStartMillis: Long,
     cycleEndMillis: Long,
     hideBalances: Boolean,
+    aiSummary: AiSummaryRecord? = null,
     onClickOpenFullAnalytics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val analytics = remember(transactions, categories, cycleStartMillis, cycleEndMillis) {
-        ExpenseAnalyticsCalculator.compute(
+    val monthBounds = remember {
+        AiSummarySchedulerPolicy.resolvePeriodBounds(AiPeriodType.MONTH)
+    }
+    val analytics = remember(transactions, categories, monthBounds, cycleStartMillis, cycleEndMillis) {
+        ExpenseAnalyticsCalculator.computeForRange(
             transactions = transactions,
             categories = categories,
-            period = AnalyticsPeriod.CYCLE,
-            cycleStartMillis = cycleStartMillis,
-            cycleEndMillis = cycleEndMillis
+            startMillis = monthBounds.first,
+            endMillis = monthBounds.second
         )
+    }
+
+    val effectiveSummary = remember(aiSummary, transactions, categories, monthBounds) {
+        aiSummary ?: run {
+            val payload = AiAggregatePayloadBuilder.build(
+                transactions = transactions,
+                categories = categories,
+                budgetSummary = BudgetSummary(),
+                periodType = AiPeriodType.MONTH,
+                startMillis = monthBounds.first,
+                endMillis = monthBounds.second
+            )
+            LocalFinancialSummaryGenerator.generate(payload)
+        }
     }
 
     Card(
@@ -116,17 +181,18 @@ fun HomeExpenseChartPreviewCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Default.BarChart,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error
+                        tint = nominalColorForPolarity(NominalPolarity.NEGATIVE)
                     )
                     Column {
-                        Text("Grafik Keuangan Siklus", style = MaterialTheme.typography.titleMedium)
+                        Text("Grafik Pengeluaran & Summarize AI", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Ketuk untuk melihat grafik lengkap",
+                            text = "Ringkasan bulan ini & analisis pola belanja",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -134,14 +200,14 @@ fun HomeExpenseChartPreviewCard(
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "Buka grafik lengkap",
+                    contentDescription = "Buka detail grafik",
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
 
             if (analytics.categorySlices.isEmpty()) {
                 Text(
-                    text = "Belum ada data pengeluaran pada siklus ini. Ketuk untuk membuka halaman grafik pemasukan & pengeluaran.",
+                    text = "Belum ada data pengeluaran pada bulan ini. Ketuk untuk membuka detail grafik dan analisis lengkap.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -158,7 +224,7 @@ fun HomeExpenseChartPreviewCard(
                         selectedCategoryIndex = null,
                         minLabelSweepDegrees = 28f,
                         onSelectSlice = null,
-                        modifier = Modifier.size(124.dp)
+                        modifier = Modifier.size(120.dp)
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -216,35 +282,159 @@ fun HomeExpenseChartPreviewCard(
                     }
                 }
             }
+
+            // Ringkasan AI Overview (1-5 kalimat + stempel pembaruan)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Summarize AI · Bulan Ini",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surface
+                        ) {
+                            Text(
+                                text = if (effectiveSummary.isAiGenerated) "Gemini AI" else "Analisis Lokal",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (hideBalances) {
+                            "Mode privasi aktif. Ketuk untuk melihat detail grafik dan evaluasi pengeluaran lengkap."
+                        } else {
+                            effectiveSummary.overviewSummary
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Text(
+                        text = formatAiUpdatedTimestamp(effectiveSummary.updatedAtMillis),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onClickOpenFullAnalytics,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Lihat Detail Grafik & Analisis AI")
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ExpenseAnalyticsScreen(
     transactions: List<TransactionWithDetails>,
     categories: List<Category>,
-    cycleStartMillis: Long,
-    cycleEndMillis: Long,
+    analyticsState: AnalyticsUiState,
+    hasGeminiApiKey: Boolean,
     hideBalances: Boolean,
-    onBack: () -> Unit,
+    onSelectPeriod: (AiPeriodType) -> Unit,
+    onUpdateCustomRange: (Long, Long) -> Unit,
+    onAnalyzeNow: () -> Unit,
+    onQuestionChange: (String) -> Unit,
+    onAskQuestion: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var selectedPeriod by remember { mutableStateOf(AnalyticsPeriod.CYCLE) }
     var selectedSliceIndex by remember { mutableStateOf<Int?>(null) }
+    var pickingStartDate by remember { mutableStateOf(false) }
+    var pickingEndDate by remember { mutableStateOf(false) }
 
-    val analytics = remember(transactions, categories, selectedPeriod, cycleStartMillis, cycleEndMillis) {
-        ExpenseAnalyticsCalculator.compute(
-            transactions = transactions,
-            categories = categories,
-            period = selectedPeriod,
-            cycleStartMillis = cycleStartMillis,
-            cycleEndMillis = cycleEndMillis
+    val activeBounds = remember(
+        analyticsState.selectedPeriod,
+        analyticsState.customStartMillis,
+        analyticsState.customEndMillis
+    ) {
+        AiSummarySchedulerPolicy.resolvePeriodBounds(
+            periodType = analyticsState.selectedPeriod,
+            customStartMillis = analyticsState.customStartMillis,
+            customEndMillis = analyticsState.customEndMillis
         )
     }
 
-    fun formatMoney(amount: Long): String =
-        if (hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(amount)
+    val analytics = remember(transactions, categories, activeBounds) {
+        ExpenseAnalyticsCalculator.computeForRange(
+            transactions = transactions,
+            categories = categories,
+            startMillis = activeBounds.first,
+            endMillis = activeBounds.second
+        )
+    }
+
+    val fallbackSummary = remember(
+        analyticsState.activeSummary,
+        transactions,
+        categories,
+        analyticsState.selectedPeriod,
+        activeBounds
+    ) {
+        analyticsState.activeSummary ?: run {
+            val payload = AiAggregatePayloadBuilder.build(
+                transactions = transactions,
+                categories = categories,
+                budgetSummary = BudgetSummary(),
+                periodType = analyticsState.selectedPeriod,
+                startMillis = activeBounds.first,
+                endMillis = activeBounds.second
+            )
+            LocalFinancialSummaryGenerator.generate(payload)
+        }
+    }
+
+    val positiveColor = nominalColorForPolarity(NominalPolarity.POSITIVE)
+    val negativeColor = nominalColorForPolarity(NominalPolarity.NEGATIVE)
+
+    fun formatSigned(polarity: NominalPolarity, amount: Long): String {
+        val showPlus = polarity == NominalPolarity.POSITIVE && amount > 0L
+        val signedAmt = if (polarity == NominalPolarity.NEGATIVE && amount > 0L) -amount else amount
+        return if (hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(signedAmt, showPlus)
+    }
 
     LazyColumn(
         modifier = modifier
@@ -253,42 +443,105 @@ fun ExpenseAnalyticsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
-                }
-                Column {
-                    Text("Grafik Keuangan", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Proporsi pengeluaran & perbandingan arus kas harian",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(AnalyticsPeriod.entries) { period ->
-                    FilterChip(
-                        selected = selectedPeriod == period,
-                        onClick = {
-                            selectedPeriod = period
-                            selectedSliceIndex = null
-                        },
-                        label = { Text(period.label) }
-                    )
+        if (onBack != null) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                    }
+                    Column {
+                        Text("Detail Grafik & Analisis AI", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "Evaluasi pengeluaran terstruktur & tren arus kas",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
 
-        // KPI Ringkas (Pemasukan Hijau + Pengeluaran Merah + Rata-rata Keluar)
+        // Selector Periode Analisis: Hari Ini, Minggu Ini, Bulan Ini, Waktu Kustom
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(AiPeriodType.entries) { period ->
+                        FilterChip(
+                            selected = analyticsState.selectedPeriod == period,
+                            onClick = {
+                                onSelectPeriod(period)
+                                selectedSliceIndex = null
+                            },
+                            label = { Text(period.label) }
+                        )
+                    }
+                }
+
+                if (analyticsState.selectedPeriod == AiPeriodType.CUSTOM) {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Rentang Tanggal Analisis Kustom",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { pickingStartDate = true },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = IndonesianFormatters.formatDate(analyticsState.customStartMillis),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { pickingEndDate = true },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = IndonesianFormatters.formatDate(analyticsState.customEndMillis),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onAnalyzeNow,
+                                enabled = !analyticsState.isLoadingSummary,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Analisis Sekarang")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // KPI Ringkas (+ Hijau, - Merah)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -297,21 +550,21 @@ fun ExpenseAnalyticsScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFFECFDF5),
+                        color = positiveColor.copy(alpha = 0.12f),
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
                                 text = "Total Pemasukan",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF065F46)
+                                color = positiveColor
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = formatMoney(analytics.totalIncomeIdr),
+                                text = formatSigned(NominalPolarity.POSITIVE, analytics.totalIncomeIdr),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF047857),
+                                color = positiveColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -319,21 +572,21 @@ fun ExpenseAnalyticsScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFFFFF1F2),
+                        color = negativeColor.copy(alpha = 0.12f),
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
                                 text = "Total Pengeluaran",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF9F1239)
+                                color = negativeColor
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = formatMoney(analytics.totalExpenseIdr),
+                                text = formatSigned(NominalPolarity.NEGATIVE, analytics.totalExpenseIdr),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFBE123C),
+                                color = negativeColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -357,11 +610,207 @@ fun ExpenseAnalyticsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = formatMoney(analytics.averageDailyExpenseIdr),
+                            text = formatSigned(NominalPolarity.NEGATIVE, analytics.averageDailyExpenseIdr),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = negativeColor
                         )
+                    }
+                }
+            }
+        }
+
+        // Panel Summarize AI Lengkap (4 Poin Evaluasi + Kolom Tanya Pendapat AI)
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column {
+                                Text("Summarize AI · ${analyticsState.selectedPeriod.label}", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = formatAiUpdatedTimestamp(fallbackSummary.updatedAtMillis),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = if (fallbackSummary.isAiGenerated) "Gemini AI" else "Analisis Lokal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onAnalyzeNow,
+                                enabled = !analyticsState.isLoadingSummary
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Perbarui Analisis AI"
+                                )
+                            }
+                        }
+                    }
+
+                    if (analyticsState.isLoadingSummary) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    if (!hasGeminiApiKey) {
+                        Text(
+                            text = "Mode Analisis Lokal aktif (offline). Isi Gemini API Key di Pengaturan untuk evaluasi Gemini AI.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    analyticsState.errorMessage?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    Text(
+                        text = if (hideBalances) "Mode privasi menyembunyikan angka ringkasan." else fallbackSummary.overviewSummary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    // 4 Poin Evaluasi Terstruktur
+                    AiEvaluationPointCard(
+                        title = "1. Paling Boros",
+                        body = if (hideBalances) "Disembunyikan (Mode Privasi)" else fallbackSummary.mostExtravagantPoint,
+                        accentColor = negativeColor
+                    )
+                    AiEvaluationPointCard(
+                        title = "2. Paling Hemat",
+                        body = if (hideBalances) "Disembunyikan (Mode Privasi)" else fallbackSummary.mostFrugalPoint,
+                        accentColor = positiveColor
+                    )
+                    AiEvaluationPointCard(
+                        title = "3. Yang Harus Dipertahankan",
+                        body = fallbackSummary.whatToKeepPoint,
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+                    AiEvaluationPointCard(
+                        title = "4. Yang Harus Diubah",
+                        body = fallbackSummary.whatToChangePoint,
+                        accentColor = Color(0xFFD97706)
+                    )
+
+                    HorizontalDivider()
+
+                    // Kolom Tanya Pendapat AI
+                    Text(
+                        text = "Tanya Pendapat AI",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            "Pos apa yang paling boros?",
+                            "Bagaimana cara menghemat 10% bulan ini?",
+                            "Apakah arus kas saya sudah sehat?"
+                        ).forEach { promptSuggestion ->
+                            AssistChip(
+                                onClick = {
+                                    onQuestionChange(promptSuggestion)
+                                },
+                                label = { Text(promptSuggestion, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = analyticsState.questionInput,
+                            onValueChange = onQuestionChange,
+                            placeholder = { Text("Tulis pertanyaan keuangan Anda...") },
+                            singleLine = false,
+                            maxLines = 3,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = onAskQuestion,
+                            enabled = analyticsState.questionInput.isNotBlank() && !analyticsState.isAnsweringQuestion,
+                            contentPadding = PaddingValues(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Kirim pertanyaan ke AI"
+                            )
+                        }
+                    }
+
+                    if (analyticsState.isAnsweringQuestion) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    analyticsState.qaAnswer?.let { answer ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Jawaban Asisten Analisis",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = answer,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -488,10 +937,10 @@ fun ExpenseAnalyticsScreen(
                                                 }
                                                 Column(horizontalAlignment = Alignment.End) {
                                                     Text(
-                                                        text = formatMoney(slice.amountIdr),
+                                                        text = formatSigned(NominalPolarity.NEGATIVE, slice.amountIdr),
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.error
+                                                        color = negativeColor
                                                     )
                                                     Text(
                                                         text = if (hideBalances) "••%" else String.format(Locale("id", "ID"), "%.1f%%", slice.percentage),
@@ -552,6 +1001,11 @@ fun ExpenseAnalyticsScreen(
                                 val tx = item.transaction
                                 val amt = if (tx.type == TransactionType.EXPENSE) tx.amountIdr + tx.interestOrFeeIdr
                                 else tx.interestOrFeeIdr
+                                val formatted = NominalColorFormatter.formatTransactionNominal(
+                                    type = TransactionType.EXPENSE,
+                                    amountIdr = amt,
+                                    hideBalance = hideBalances
+                                )
                                 if (idx > 0) HorizontalDivider()
                                 Row(
                                     modifier = Modifier
@@ -562,7 +1016,7 @@ fun ExpenseAnalyticsScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = tx.merchantName.ifBlank { item.subCategory?.name ?: item.category?.name ?: "Pengeluaran" },
+                                            text = tx.note.ifBlank { tx.merchantName.ifBlank { item.subCategory?.name ?: item.category?.name ?: "Pengeluaran" } },
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
@@ -575,10 +1029,10 @@ fun ExpenseAnalyticsScreen(
                                         )
                                     }
                                     Text(
-                                        text = formatMoney(amt),
+                                        text = formatted.text,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.error
+                                        color = nominalColorForPolarity(formatted.polarity)
                                     )
                                 }
                             }
@@ -586,6 +1040,87 @@ fun ExpenseAnalyticsScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (pickingStartDate) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = analyticsState.customStartMillis)
+        DatePickerDialog(
+            onDismissRequest = { pickingStartDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val picked = state.selectedDateMillis ?: analyticsState.customStartMillis
+                        onUpdateCustomRange(picked, analyticsState.customEndMillis)
+                        pickingStartDate = false
+                    }
+                ) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingStartDate = false }) { Text("Batal") }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+
+    if (pickingEndDate) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = analyticsState.customEndMillis)
+        DatePickerDialog(
+            onDismissRequest = { pickingEndDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val picked = state.selectedDateMillis ?: analyticsState.customEndMillis
+                        // Set ke akhir hari agar seluruh transaksi tanggal tersebut ikut
+                        val endOfDay = Instant.ofEpochMilli(picked)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate()
+                            .plusDays(1)
+                            .atStartOfDay(ZoneId.systemDefault())
+                            .toInstant()
+                            .toEpochMilli() - 1L
+                        onUpdateCustomRange(analyticsState.customStartMillis, endOfDay)
+                        pickingEndDate = false
+                    }
+                ) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingEndDate = false }) { Text("Batal") }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+}
+
+@Composable
+private fun AiEvaluationPointCard(
+    title: String,
+    body: String,
+    accentColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = accentColor.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.28f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = accentColor
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -767,10 +1302,11 @@ private fun DailyTrendBarChartCard(
         maxInc.coerceAtLeast(maxExp).coerceAtLeast(1L)
     }
 
-    val incomeColor = Color(0xFF047857)
-    val mutedIncomeColor = Color(0xFFA7F3D0)
-    val expenseColor = Color(0xFFBE123C)
-    val mutedExpenseColor = Color(0xFFFDA4AF)
+    val isDark = isSystemInDarkTheme()
+    val incomeColor = if (isDark) NominalPositiveDark else NominalPositiveLight
+    val mutedIncomeColor = incomeColor.copy(alpha = 0.28f)
+    val expenseColor = if (isDark) NominalNegativeDark else NominalNegativeLight
+    val mutedExpenseColor = expenseColor.copy(alpha = 0.28f)
     val gridColor = MaterialTheme.colorScheme.outline
 
     Card(
@@ -792,7 +1328,6 @@ private fun DailyTrendBarChartCard(
                 )
             }
 
-            // Pemilih seri grafik batang: Keduanya / Pengeluaran / Pemasukan
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(BarChartSeriesFilter.entries) { mode ->
                     FilterChip(
@@ -803,7 +1338,6 @@ private fun DailyTrendBarChartCard(
                 }
             }
 
-            // Legenda warna
             Row(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -951,7 +1485,6 @@ private fun DailyTrendBarChartCard(
                     }
                 }
 
-                // Garis rata-rata harian putus-putus
                 if (showExpense && averageDailyExpenseIdr > 0L) {
                     val avgY = chartH - (chartH * (averageDailyExpenseIdr.toFloat() / maxVal.toFloat()))
                     drawLine(
@@ -986,9 +1519,9 @@ private fun DailyTrendBarChartCard(
                     )
                     val avgSummary = when (seriesFilter) {
                         BarChartSeriesFilter.INCOME ->
-                            "Rata-rata masuk: ${if (hideBalances) "Rp•••" else IndonesianFormatters.formatRupiah(averageDailyIncomeIdr)}"
+                            "Rata-rata masuk: ${if (hideBalances) "Rp•••" else IndonesianFormatters.formatRupiah(averageDailyIncomeIdr, showPlusSign = true)}"
                         BarChartSeriesFilter.EXPENSE ->
-                            "Rata-rata keluar: ${if (hideBalances) "Rp•••" else IndonesianFormatters.formatRupiah(averageDailyExpenseIdr)}"
+                            "Rata-rata keluar: ${if (hideBalances) "Rp•••" else IndonesianFormatters.formatRupiah(-averageDailyExpenseIdr)}"
                         BarChartSeriesFilter.BOTH ->
                             "Garis putus-putus = rata-rata harian"
                     }

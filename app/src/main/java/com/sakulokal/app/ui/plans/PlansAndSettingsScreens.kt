@@ -61,12 +61,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sakulokal.app.BuildConfig
 import com.sakulokal.app.data.portability.DataPortabilityManager
+import com.sakulokal.app.data.portability.EncryptedArchiveManager
 import com.sakulokal.app.data.update.GitHubAppUpdater
 import com.sakulokal.app.data.update.ReleaseUpdateInfo
 import com.sakulokal.app.data.update.UpdateCheckResult
 import com.sakulokal.app.domain.calculator.AccountingRules
 import com.sakulokal.app.domain.calculator.BudgetCalculator
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.formatter.NominalColorFormatter
 import com.sakulokal.app.domain.model.BudgetAllocation
 import com.sakulokal.app.domain.model.BudgetSettings
 import com.sakulokal.app.domain.model.BudgetSummary
@@ -78,6 +80,8 @@ import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.repository.FinanceRepository
+import com.sakulokal.app.ui.components.CategoryManagementCard
+import com.sakulokal.app.ui.theme.nominalColorForPolarity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -360,6 +364,62 @@ class SettingsViewModel @Inject constructor(
             it.copy(pendingImportEntries = emptyList(), pendingImportFileName = "")
         }
     }
+
+    fun exportEncryptedBackupToUri(uri: Uri, password: String) {
+        viewModelScope.launch {
+            _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            runCatching {
+                val payload = repository.buildFullBackupJson()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        EncryptedArchiveManager.encryptJsonToStream(payload, password, out)
+                    } ?: error("Gagal membuka lokasi simpan arsip terenkripsi")
+                }
+            }.onSuccess {
+                _updateState.update {
+                    it.copy(
+                        isPortabilityBusy = false,
+                        portabilityMessage = "Arsip backup terenkripsi AES-256-GCM (.dkbackup) berhasil disimpan."
+                    )
+                }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(
+                        isPortabilityBusy = false,
+                        portabilityMessage = err.message ?: "Gagal membuat arsip terenkripsi"
+                    )
+                }
+            }
+        }
+    }
+
+    fun restoreEncryptedBackupFromUri(uri: Uri, password: String) {
+        viewModelScope.launch {
+            _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            runCatching {
+                val jsonPayload = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        EncryptedArchiveManager.decryptJsonFromStream(input, password).getOrThrow()
+                    } ?: error("Gagal membuka file arsip terenkripsi")
+                }
+                repository.restoreFullBackupJson(jsonPayload)
+            }.onSuccess { restoredTxCount ->
+                _updateState.update {
+                    it.copy(
+                        isPortabilityBusy = false,
+                        portabilityMessage = "Berhasil memulihkan backup terenkripsi ($restoredTxCount transaksi)."
+                    )
+                }
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(
+                        isPortabilityBusy = false,
+                        portabilityMessage = err.message ?: "Kata sandi salah atau file backup tidak valid"
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -586,10 +646,16 @@ fun PlansOverviewScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
+                                val formattedRuleAmount = NominalColorFormatter.formatTransactionNominal(
+                                    type = rule.type,
+                                    amountIdr = rule.amountIdr,
+                                    interestOrFeeIdr = rule.interestOrFeeIdr
+                                )
                                 Text(
-                                    text = IndonesianFormatters.formatRupiah(rule.amountIdr),
+                                    text = formattedRuleAmount.text,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    color = nominalColorForPolarity(formattedRuleAmount.polarity)
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -665,6 +731,9 @@ fun PlansOverviewScreen(
 @Composable
 fun InsightAndSettingsScreen(
     updateState: SettingsUpdateUiState,
+    categories: List<Category>,
+    onSaveCategory: (Category) -> Unit,
+    onDeleteCategory: (Long, String) -> Unit,
     onRepositorySlugChange: (String) -> Unit,
     onCheckForUpdates: () -> Unit,
     onDownloadAndInstall: (ReleaseUpdateInfo) -> Unit,
@@ -724,6 +793,14 @@ fun InsightAndSettingsScreen(
         }
 
         item {
+            CategoryManagementCard(
+                categories = categories,
+                onSaveCategory = onSaveCategory,
+                onDeleteCategory = onDeleteCategory
+            )
+        }
+
+        item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -739,7 +816,7 @@ fun InsightAndSettingsScreen(
                         value = updateState.repositorySlug,
                         onValueChange = onRepositorySlugChange,
                         label = { Text("Repository GitHub (username/repo)") },
-                        placeholder = { Text("contoh: larven313/SakuLokal") },
+                        placeholder = { Text("contoh: larven313/DompetKu") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -795,7 +872,7 @@ fun InsightAndSettingsScreen(
                         is UpdatePhase.ReadyToInstall -> {
                             Text(
                                 text = if (phase.needsPermission) {
-                                    "APK selesai diunduh. Izinkan 'Instal aplikasi tidak dikenal' untuk SakuLokal lalu ketuk Pasang Sekarang."
+                                    "APK selesai diunduh. Izinkan 'Instal aplikasi tidak dikenal' untuk DompetKu lalu ketuk Pasang Sekarang."
                                 } else {
                                     "APK selesai diunduh dan siap dipasang."
                                 },
@@ -879,7 +956,7 @@ fun InsightAndSettingsScreen(
                         Text("Import Data (CSV / Excel .xlsx / PDF)")
                     }
                     OutlinedButton(
-                        onClick = { exportTemplateLauncher.launch("template_import_sakulokal.csv") },
+                        onClick = { exportTemplateLauncher.launch("template_import_dompetku.csv") },
                         enabled = !updateState.isPortabilityBusy,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -892,21 +969,21 @@ fun InsightAndSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { exportCsvLauncher.launch("sakulokal_transaksi.csv") },
+                            onClick = { exportCsvLauncher.launch("dompetku_transaksi.csv") },
                             enabled = !updateState.isPortabilityBusy,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Export CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
-                            onClick = { exportXlsxLauncher.launch("sakulokal_transaksi.xlsx") },
+                            onClick = { exportXlsxLauncher.launch("dompetku_transaksi.xlsx") },
                             enabled = !updateState.isPortabilityBusy,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
-                            onClick = { exportPdfLauncher.launch("sakulokal_laporan.pdf") },
+                            onClick = { exportPdfLauncher.launch("dompetku_laporan.pdf") },
                             enabled = !updateState.isPortabilityBusy,
                             modifier = Modifier.weight(1f)
                         ) {

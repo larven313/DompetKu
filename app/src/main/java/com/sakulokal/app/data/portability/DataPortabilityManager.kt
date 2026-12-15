@@ -463,7 +463,7 @@ object DataPortabilityManager {
         val workbookXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="Transaksi SakuLokal" sheetId="1" r:id="rId1"/>
+    <sheet name="Transaksi DompetKu" sheetId="1" r:id="rId1"/>
   </sheets>
 </workbook>"""
 
@@ -573,7 +573,7 @@ object DataPortabilityManager {
 
         // Header banner halaman 1
         canvas.drawRect(0f, 0f, pageWidth.toFloat(), 82f, headerBgPaint)
-        canvas.drawText("Laporan Keuangan SakuLokal", margin, 36f, headerTitlePaint)
+        canvas.drawText("Laporan Keuangan DompetKu", margin, 36f, headerTitlePaint)
         canvas.drawText(
             "Dibuat secara offline pada ${IndonesianFormatters.formatDate(System.currentTimeMillis())}",
             margin,

@@ -196,6 +196,81 @@ data class BudgetSummary(
     val items: List<BudgetAllocationProgress> = emptyList()
 )
 
+data class SavingsGoalItem(
+    val id: Long = 0L,
+    val name: String,
+    val targetAmountIdr: Long,
+    val currentAmountIdr: Long = 0L,
+    val targetDateMillis: Long,
+    val linkedWalletId: Long? = null,
+    val isCompleted: Boolean = false
+)
+
+data class DebtItem(
+    val id: Long = 0L,
+    val direction: DebtDirection,
+    val counterpartyName: String,
+    val principalIdr: Long,
+    val remainingPrincipalIdr: Long,
+    val walletId: Long,
+    val dueDateMillis: Long? = null,
+    val note: String = "",
+    val isSettled: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class DebtPaymentItem(
+    val id: Long = 0L,
+    val debtId: Long,
+    val transactionId: Long,
+    val principalPaidIdr: Long,
+    val interestOrFeePaidIdr: Long,
+    val paidAt: Long
+)
+
+data class ProductCatalogItem(
+    val id: Long = 0L,
+    val barcode: String,
+    val productName: String,
+    val lastPriceIdr: Long,
+    val unitLabel: String = "pcs",
+    val defaultCategoryId: Long? = null,
+    val merchantHint: String? = null,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class NotificationRuleItem(
+    val id: Long = 0L,
+    val ruleName: String,
+    val packageName: String,
+    val appDisplayName: String,
+    val isEnabled: Boolean = true,
+    val mode: NotificationMode = NotificationMode.DRAFT_QUEUE,
+    val direction: TransactionType = TransactionType.EXPENSE,
+    val amountRegex: String,
+    val merchantRegex: String? = null,
+    val feeRegex: String? = null,
+    val keywordTriggers: List<String> = emptyList(),
+    val defaultWalletId: Long? = null,
+    val defaultCategoryId: Long? = null,
+    val priority: Int = 0
+)
+
+data class AiSummaryRecord(
+    val cacheKey: String,
+    val periodType: AiPeriodType,
+    val rangeStartMillis: Long,
+    val rangeEndMillis: Long,
+    val overviewSummary: String,
+    val mostExtravagantPoint: String,
+    val mostFrugalPoint: String,
+    val whatToKeepPoint: String,
+    val whatToChangePoint: String,
+    val isAiGenerated: Boolean,
+    val updatedAtMillis: Long,
+    val updatedDateKey: String
+)
+
 data class HomeUiState(
     val preferences: AppPreferences = AppPreferences(),
     val summary: CashflowSummary = CashflowSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
@@ -206,6 +281,7 @@ data class HomeUiState(
     val allPostedTransactions: List<TransactionWithDetails> = emptyList(),
     val draftCount: Int = 0,
     val budgetSettings: BudgetSettings = BudgetSettings(),
-    val budgetSummary: BudgetSummary = BudgetSummary()
+    val budgetSummary: BudgetSummary = BudgetSummary(),
+    val homeAiSummary: AiSummaryRecord? = null
 )
 
