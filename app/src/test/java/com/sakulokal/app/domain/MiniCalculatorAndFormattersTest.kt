@@ -25,6 +25,7 @@ class MiniCalculatorAndFormattersTest {
         assertThat(MiniCalculator.formatLiveExpressionDisplay("")).isEqualTo("Rp. 0")
         assertThat(MiniCalculator.formatLiveExpressionDisplay("50000")).isEqualTo("Rp. 50.000")
         assertThat(MiniCalculator.formatLiveExpressionDisplay("25000*2+5000")).isEqualTo("Rp. 25.000 × 2 + Rp. 5.000")
+        assertThat(MiniCalculator.formatLiveExpressionDisplay("100000/4-5000")).isEqualTo("Rp. 100.000 ÷ 4 - Rp. 5.000")
     }
 
     @Test

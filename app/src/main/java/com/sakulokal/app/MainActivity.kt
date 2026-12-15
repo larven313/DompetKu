@@ -14,10 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
 
 private enum class MainTab(val label: String, val icon: ImageVector) {
     HOME("Beranda", Icons.Default.Home),
-    TRANSACTIONS("Transaksi", Icons.Default.ReceiptLong),
+    TRANSACTIONS("Transaksi", Icons.AutoMirrored.Filled.ReceiptLong),
     WALLETS("Dompet", Icons.Default.AccountBalanceWallet),
     PLANS("Rencana", Icons.Default.TrackChanges)
 }

@@ -59,11 +59,17 @@ export function formatLiveExpressionDisplay(expression: string): string {
 
   let out = '';
   let numBuf = '';
+  let previousOperator: string | null = null;
 
   const flush = () => {
     if (!numBuf) return;
+    const isScalarFactor = previousOperator === '×' || previousOperator === '÷';
     const parsed = Number(numBuf);
-    if (Number.isFinite(parsed)) {
+    if (isScalarFactor) {
+      out += Number.isFinite(parsed)
+        ? Math.abs(Math.trunc(parsed)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+        : numBuf;
+    } else if (Number.isFinite(parsed)) {
       out += formatRupiahWithDotSpace(parsed);
     } else {
       out += `Rp. ${numBuf}`;
@@ -77,6 +83,7 @@ export function formatLiveExpressionDisplay(expression: string): string {
     } else if (['+', '-', '×', '÷'].includes(ch)) {
       flush();
       out += ` ${ch} `;
+      previousOperator = ch;
     }
   }
   flush();

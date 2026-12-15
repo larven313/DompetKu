@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Bolt
@@ -20,11 +22,9 @@ import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Pets
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Icon
@@ -51,7 +51,7 @@ object CategoryIconCatalog {
     val iconOptions: List<CategoryIconOption> = listOf(
         CategoryIconOption("food", "Makanan", Icons.Default.Restaurant),
         CategoryIconOption("coffee", "Kopi & Snack", Icons.Default.Coffee),
-        CategoryIconOption("bills", "Tagihan", Icons.Default.ReceiptLong),
+        CategoryIconOption("bills", "Tagihan", Icons.AutoMirrored.Filled.ReceiptLong),
         CategoryIconOption("bolt", "Listrik", Icons.Default.Bolt),
         CategoryIconOption("home", "Rumah / Sewa", Icons.Default.Home),
         CategoryIconOption("wifi", "Internet", Icons.Default.Wifi),
@@ -65,7 +65,7 @@ object CategoryIconCatalog {
         CategoryIconOption("fee", "Biaya Admin", Icons.Default.AccountBalance),
         CategoryIconOption("salary", "Gaji", Icons.Default.Payments),
         CategoryIconOption("bonus", "Kerja / Bonus", Icons.Default.Work),
-        CategoryIconOption("invest", "Investasi", Icons.Default.TrendingUp),
+        CategoryIconOption("invest", "Investasi", Icons.AutoMirrored.Filled.TrendingUp),
         CategoryIconOption("wallet", "Tabungan", Icons.Default.AccountBalanceWallet),
         CategoryIconOption("gift", "Hadiah", Icons.Default.CardGiftcard),
         CategoryIconOption("category", "Umum", Icons.Default.Category)

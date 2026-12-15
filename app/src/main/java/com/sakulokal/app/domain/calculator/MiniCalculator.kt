@@ -8,8 +8,9 @@ import com.sakulokal.app.domain.formatter.IndonesianFormatters
  */
 object MiniCalculator {
 
-    private fun formatWithPrefix(amount: Long): String {
-        val raw = kotlin.math.abs(amount).toString()
+    private fun formatGroupedNumber(value: String): String {
+        val parsed = value.toLongOrNull() ?: return value
+        val raw = kotlin.math.abs(parsed).toString()
         val grouped = buildString {
             for (i in raw.indices) {
                 append(raw[i])
@@ -17,6 +18,11 @@ object MiniCalculator {
                 if (rem > 0 && rem % 3 == 0) append('.')
             }
         }
+        return if (parsed < 0L) "-$grouped" else grouped
+    }
+
+    private fun formatWithPrefix(amount: Long): String {
+        val grouped = formatGroupedNumber(kotlin.math.abs(amount).toString())
         return if (amount < 0L) "-Rp. $grouped" else "Rp. $grouped"
     }
 
@@ -32,14 +38,21 @@ object MiniCalculator {
 
         val out = StringBuilder()
         var numBuf = StringBuilder()
+        var previousOperator: Char? = null
 
         fun flushNumber() {
             if (numBuf.isNotEmpty()) {
-                val parsed = numBuf.toString().toLongOrNull()
-                if (parsed != null) {
-                    out.append(formatWithPrefix(parsed))
+                val rawNum = numBuf.toString()
+                val isScalarFactor = previousOperator == '×' || previousOperator == '÷'
+                if (isScalarFactor) {
+                    out.append(formatGroupedNumber(rawNum))
                 } else {
-                    out.append("Rp. ").append(numBuf)
+                    val parsed = rawNum.toLongOrNull()
+                    if (parsed != null) {
+                        out.append(formatWithPrefix(parsed))
+                    } else {
+                        out.append("Rp. ").append(rawNum)
+                    }
                 }
                 numBuf = StringBuilder()
             }
@@ -51,6 +64,7 @@ object MiniCalculator {
             } else if (ch in charArrayOf('+', '-', '×', '÷')) {
                 flushNumber()
                 out.append(' ').append(ch).append(' ')
+                previousOperator = ch
             }
         }
         flushNumber()
