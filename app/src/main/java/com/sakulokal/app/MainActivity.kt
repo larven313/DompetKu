@@ -80,6 +80,7 @@ fun SakuLokalRoot(openQuickAddOnLaunch: Boolean) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val txState by transactionsViewModel.uiState.collectAsStateWithLifecycle()
     val walletsState by walletsViewModel.uiState.collectAsStateWithLifecycle()
+    val settingsUpdateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
 
     if (!homeState.preferences.onboardingCompleted) {
         OnboardingScreen(
@@ -177,6 +178,12 @@ fun SakuLokalRoot(openQuickAddOnLaunch: Boolean) {
             )
 
             MainTab.SETTINGS -> InsightAndSettingsScreen(
+                updateState = settingsUpdateState,
+                onRepositorySlugChange = settingsViewModel::updateRepositorySlug,
+                onCheckForUpdates = settingsViewModel::checkForUpdates,
+                onDownloadAndInstall = settingsViewModel::downloadAndInstall,
+                onOpenInstallPermission = settingsViewModel::openInstallPermissionSettings,
+                onInstallDownloadedApk = settingsViewModel::installDownloadedApk,
                 onLoadSampleData = {
                     settingsViewModel.loadSampleSeedData()
                     scope.launch { snackbarHostState.showSnackbar("Data contoh dimuat") }

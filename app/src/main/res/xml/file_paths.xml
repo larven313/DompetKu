@@ -3,4 +3,7 @@
     <files-path
         name="receipt_photos"
         path="receipts/" />
+    <cache-path
+        name="apk_updates"
+        path="updates/" />
 </paths>
