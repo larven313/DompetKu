@@ -110,3 +110,25 @@ export interface RecurringConfigInput {
   customIntervalValue: number;
   customIntervalUnit: CustomIntervalUnit;
 }
+
+export type BudgetTargetKind = 'EXPENSE_CATEGORY' | 'SAVINGS' | 'INVESTMENT';
+
+export interface BudgetAllocation {
+  id: number;
+  name: string;
+  targetKind: BudgetTargetKind;
+  percentage: number;
+  categoryId?: number;
+  walletId?: number;
+  iconKey: string;
+  colorHex: string;
+}
+
+export interface BudgetSettings {
+  salaryCategoryId: number | null;
+  manualBaseSalaryIdr: number;
+  lastManualResetAt: number | null;
+  lastManualResetAnchorTxId: number | null;
+  allocations: BudgetAllocation[];
+}
+

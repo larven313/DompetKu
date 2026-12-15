@@ -54,6 +54,7 @@ import com.sakulokal.app.domain.model.HomeUiState
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
 import com.sakulokal.app.ui.analytics.HomeExpenseChartPreviewCard
+import com.sakulokal.app.ui.plans.HomeBudgetPreviewCard
 import com.sakulokal.app.ui.theme.CategoryIconCatalog
 
 @Composable
@@ -65,6 +66,7 @@ fun HomeScreen(
     onOpenDraftQueue: () -> Unit,
     onOpenTransactionsTab: () -> Unit,
     onOpenExpenseAnalytics: () -> Unit,
+    onOpenBudgetPlanner: () -> Unit,
     onOpenSettings: () -> Unit,
     onEditTransaction: (TransactionWithDetails) -> Unit,
     onDeleteTransaction: (Long) -> Unit,
@@ -232,6 +234,15 @@ fun HomeScreen(
                 cycleEndMillis = state.summary.cycleEndMillis,
                 hideBalances = hidden,
                 onClickOpenFullAnalytics = onOpenExpenseAnalytics
+            )
+        }
+
+        // Preview Anggaran Gaji di Beranda (kereset otomatis tiap dapat gaji)
+        item {
+            HomeBudgetPreviewCard(
+                budgetSummary = state.budgetSummary,
+                hideBalances = hidden,
+                onOpenBudget = onOpenBudgetPlanner
             )
         }
 

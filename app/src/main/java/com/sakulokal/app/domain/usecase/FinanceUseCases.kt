@@ -1,8 +1,10 @@
 package com.sakulokal.app.domain.usecase
 
 import com.sakulokal.app.domain.calculator.AccountingRules
+import com.sakulokal.app.domain.calculator.BudgetCalculator
 import com.sakulokal.app.domain.calculator.RecurringScheduleCalculator
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.model.BudgetSettings
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.CustomIntervalUnit
 import com.sakulokal.app.domain.model.HomeUiState
@@ -26,7 +28,8 @@ class ObserveHomeSummaryUseCase @Inject constructor(
         repository.observeCategories(),
         repository.observeRecurringRules(),
         repository.observePostedTransactions(),
-        repository.observeDraftCount()
+        repository.observeDraftCount(),
+        repository.observeBudgetSettings()
     ) { values ->
         val prefs = values[0] as com.sakulokal.app.domain.model.AppPreferences
         @Suppress("UNCHECKED_CAST")
@@ -38,13 +41,21 @@ class ObserveHomeSummaryUseCase @Inject constructor(
         @Suppress("UNCHECKED_CAST")
         val posted = values[4] as List<TransactionWithDetails>
         val draftCount = values[5] as Int
+        val budgetSettings = values[6] as BudgetSettings
 
         val (startMillis, endMillis) = IndonesianFormatters.currentCycleBounds(prefs.cycleStartDay)
+        val postedTxs = posted.map { it.transaction }
         val summary = AccountingRules.calculateCashflowSummary(
-            transactions = posted.map { it.transaction },
+            transactions = postedTxs,
             wallets = wallets,
             cycleStartMillis = startMillis,
             cycleEndMillis = endMillis
+        )
+        val budgetSummary = BudgetCalculator.calculateBudgetSummary(
+            transactions = postedTxs,
+            wallets = wallets,
+            categories = categories,
+            settings = budgetSettings
         )
         HomeUiState(
             preferences = prefs,
@@ -54,7 +65,9 @@ class ObserveHomeSummaryUseCase @Inject constructor(
             recurringRules = recurringRules,
             recentTransactions = posted.take(8),
             allPostedTransactions = posted,
-            draftCount = draftCount
+            draftCount = draftCount,
+            budgetSettings = budgetSettings,
+            budgetSummary = budgetSummary
         )
     }
 }

@@ -2,6 +2,8 @@ package com.sakulokal.app.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sakulokal.app.domain.calculator.BudgetCalculator
+import com.sakulokal.app.domain.model.BudgetSettings
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.HomeUiState
 import com.sakulokal.app.domain.model.Transaction
@@ -75,10 +77,17 @@ class HomeViewModel @Inject constructor(
     fun saveTransaction(transaction: Transaction, recurringConfig: RecurringInputConfig? = null) {
         viewModelScope.launch {
             val isEdit = transaction.id != 0L
+            val currentState = uiState.value
+            val isSalaryReset = !isEdit && BudgetCalculator.isSalaryTransaction(
+                tx = transaction,
+                categories = currentState.categories,
+                salaryCategoryId = currentState.budgetSettings.salaryCategoryId
+            )
             recordTransactionUseCase(transaction, recurringConfig)
                 .onSuccess {
                     val msg = when {
                         isEdit -> "Perubahan transaksi disimpan"
+                        isSalaryReset -> "Gaji tercatat! Anggaran periode baru telah direset."
                         recurringConfig != null -> "Transaksi & jadwal berulang tersimpan"
                         else -> "Transaksi tersimpan"
                     }
@@ -87,6 +96,20 @@ class HomeViewModel @Inject constructor(
                 .onFailure { err ->
                     _events.emit(HomeEvent.ShowMessage(err.message ?: "Gagal menyimpan transaksi"))
                 }
+        }
+    }
+
+    fun saveBudgetSettings(settings: BudgetSettings) {
+        viewModelScope.launch {
+            repository.saveBudgetSettings(settings)
+            _events.emit(HomeEvent.ShowMessage("Pengaturan anggaran disimpan"))
+        }
+    }
+
+    fun resetBudgetPeriodNow() {
+        viewModelScope.launch {
+            repository.resetBudgetPeriodNow()
+            _events.emit(HomeEvent.ShowMessage("Periode anggaran direset mulai sekarang"))
         }
     }
 

@@ -1,5 +1,6 @@
 package com.sakulokal.app.data.repository
 
+import android.content.Context
 import androidx.room.withTransaction
 import com.sakulokal.app.data.local.SakuLokalDatabase
 import com.sakulokal.app.data.local.entity.AppPreferenceEntity
@@ -10,9 +11,13 @@ import com.sakulokal.app.data.local.entity.WalletEntity
 import com.sakulokal.app.data.mapper.toDomain
 import com.sakulokal.app.data.mapper.toEntity
 import com.sakulokal.app.domain.calculator.AccountingRules
+import com.sakulokal.app.domain.calculator.BudgetCalculator
 import com.sakulokal.app.domain.calculator.RecurringScheduleCalculator
 import com.sakulokal.app.domain.model.AppPreferences
+import com.sakulokal.app.domain.model.BudgetAllocation
 import com.sakulokal.app.domain.model.BudgetBucket
+import com.sakulokal.app.domain.model.BudgetSettings
+import com.sakulokal.app.domain.model.BudgetTargetKind
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.CategoryKind
 import com.sakulokal.app.domain.model.DateFilterPreset
@@ -27,9 +32,14 @@ import com.sakulokal.app.domain.model.TransactionWithDetails
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.model.WalletType
 import com.sakulokal.app.domain.repository.FinanceRepository
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -39,6 +49,7 @@ import javax.inject.Singleton
 
 @Singleton
 class RoomFinanceRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val database: SakuLokalDatabase
 ) : FinanceRepository {
 
@@ -47,6 +58,15 @@ class RoomFinanceRepository @Inject constructor(
     private val categoryDao = database.categoryDao()
     private val transactionDao = database.transactionDao()
     private val recurringBillDao = database.recurringBillDao()
+
+    private val budgetPrefs by lazy {
+        context.applicationContext.getSharedPreferences("sakulokal_budget_prefs", Context.MODE_PRIVATE)
+    }
+    private val storedBudgetState = MutableStateFlow<BudgetSettings?>(null)
+
+    init {
+        storedBudgetState.value = readBudgetSettingsFromPrefs()
+    }
 
     override fun observePreferences(): Flow<AppPreferences> =
         preferenceDao.observePreferences().map { it?.toDomain() ?: AppPreferences() }
@@ -59,6 +79,11 @@ class RoomFinanceRepository @Inject constructor(
 
     override fun observeRecurringRules(): Flow<List<RecurringRule>> =
         recurringBillDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override fun observeBudgetSettings(): Flow<BudgetSettings> =
+        combine(storedBudgetState, observeCategories()) { stored, cats ->
+            stored ?: BudgetCalculator.createDefaultBudgetSettings(cats)
+        }
 
     override fun observePostedTransactions(): Flow<List<TransactionWithDetails>> =
         combine(
@@ -338,6 +363,24 @@ class RoomFinanceRepository @Inject constructor(
             recurringBillDao.update(rule.copy(nextDueAt = nextDue))
         }
         createdCount
+    }
+
+    override suspend fun saveBudgetSettings(settings: BudgetSettings) {
+        writeBudgetSettingsToPrefs(settings)
+        storedBudgetState.value = settings
+    }
+
+    override suspend fun resetBudgetPeriodNow() {
+        val current = storedBudgetState.value ?: BudgetCalculator.createDefaultBudgetSettings(
+            categoryDao.getAll().map { it.toDomain() }
+        )
+        val posted = transactionDao.observePostedTransactions().first()
+        val maxTxId = posted.maxOfOrNull { it.transaction.id } ?: 0L
+        val updated = current.copy(
+            lastManualResetAt = System.currentTimeMillis(),
+            lastManualResetAnchorTxId = maxTxId
+        )
+        saveBudgetSettings(updated)
     }
 
     override suspend fun confirmDraftTransaction(transactionId: Long) {
@@ -766,5 +809,67 @@ class RoomFinanceRepository @Inject constructor(
         recurringBillDao.deleteAll()
         transactionDao.deleteAll()
         walletDao.deleteAll()
+        budgetPrefs.edit().remove("budget_settings_json").apply()
+        storedBudgetState.value = null
+    }
+
+    private fun readBudgetSettingsFromPrefs(): BudgetSettings? {
+        val raw = budgetPrefs.getString("budget_settings_json", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val arr = obj.optJSONArray("allocations") ?: JSONArray()
+            val allocations = buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.getJSONObject(i)
+                    val kind = runCatching {
+                        BudgetTargetKind.valueOf(item.optString("targetKind", "EXPENSE_CATEGORY"))
+                    }.getOrDefault(BudgetTargetKind.EXPENSE_CATEGORY)
+                    add(
+                        BudgetAllocation(
+                            id = item.optLong("id", (i + 1).toLong()),
+                            name = item.optString("name", "Pos Anggaran"),
+                            targetKind = kind,
+                            percentage = item.optInt("percentage", 10),
+                            categoryId = if (item.has("categoryId") && !item.isNull("categoryId")) item.getLong("categoryId") else null,
+                            walletId = if (item.has("walletId") && !item.isNull("walletId")) item.getLong("walletId") else null,
+                            iconKey = item.optString("iconKey", "category"),
+                            colorHex = item.optLong("colorHex", 0xFF047857L)
+                        )
+                    )
+                }
+            }
+            BudgetSettings(
+                salaryCategoryId = if (obj.has("salaryCategoryId") && !obj.isNull("salaryCategoryId")) obj.getLong("salaryCategoryId") else null,
+                manualBaseSalaryIdr = obj.optLong("manualBaseSalaryIdr", 0L),
+                lastManualResetAt = if (obj.has("lastManualResetAt") && !obj.isNull("lastManualResetAt")) obj.getLong("lastManualResetAt") else null,
+                lastManualResetAnchorTxId = if (obj.has("lastManualResetAnchorTxId") && !obj.isNull("lastManualResetAnchorTxId")) obj.getLong("lastManualResetAnchorTxId") else null,
+                allocations = allocations
+            )
+        }.getOrNull()
+    }
+
+    private fun writeBudgetSettingsToPrefs(settings: BudgetSettings) {
+        val arr = JSONArray()
+        settings.allocations.forEach { a ->
+            val item = JSONObject().apply {
+                put("id", a.id)
+                put("name", a.name)
+                put("targetKind", a.targetKind.name)
+                put("percentage", a.percentage)
+                if (a.categoryId != null) put("categoryId", a.categoryId) else put("categoryId", JSONObject.NULL)
+                if (a.walletId != null) put("walletId", a.walletId) else put("walletId", JSONObject.NULL)
+                put("iconKey", a.iconKey)
+                put("colorHex", a.colorHex)
+            }
+            arr.put(item)
+        }
+        val root = JSONObject().apply {
+            if (settings.salaryCategoryId != null) put("salaryCategoryId", settings.salaryCategoryId) else put("salaryCategoryId", JSONObject.NULL)
+            put("manualBaseSalaryIdr", settings.manualBaseSalaryIdr)
+            if (settings.lastManualResetAt != null) put("lastManualResetAt", settings.lastManualResetAt) else put("lastManualResetAt", JSONObject.NULL)
+            if (settings.lastManualResetAnchorTxId != null) put("lastManualResetAnchorTxId", settings.lastManualResetAnchorTxId) else put("lastManualResetAnchorTxId", JSONObject.NULL)
+            put("allocations", arr)
+        }
+        budgetPrefs.edit().putString("budget_settings_json", root.toString()).apply()
     }
 }

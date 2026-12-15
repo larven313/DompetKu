@@ -109,10 +109,13 @@ fun SakuLokalRoot(openQuickAddOnLaunch: Boolean) {
     var showSettingsPage by remember { mutableStateOf(false) }
     var showExpenseAnalytics by remember { mutableStateOf(false) }
     var txInitialSubTab by remember { mutableIntStateOf(0) }
+    var plansInitialSubTab by remember { mutableIntStateOf(0) }
 
     var showTransactionSheet by remember { mutableStateOf(openQuickAddOnLaunch) }
     var editingTransaction by remember { mutableStateOf<TransactionWithDetails?>(null) }
     var sheetInitialType by remember { mutableStateOf(TransactionType.EXPENSE) }
+    var sheetInitialCategoryId by remember { mutableStateOf<Long?>(null) }
+    var sheetInitialDestWalletId by remember { mutableStateOf<Long?>(null) }
     var sheetOpenScanOnStart by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -120,10 +123,14 @@ fun SakuLokalRoot(openQuickAddOnLaunch: Boolean) {
 
     fun openNewTransactionSheet(
         type: TransactionType = TransactionType.EXPENSE,
-        openScan: Boolean = false
+        openScan: Boolean = false,
+        categoryId: Long? = null,
+        destWalletId: Long? = null
     ) {
         editingTransaction = null
         sheetInitialType = type
+        sheetInitialCategoryId = categoryId
+        sheetInitialDestWalletId = destWalletId
         sheetOpenScanOnStart = openScan
         showTransactionSheet = true
     }
@@ -131,6 +138,8 @@ fun SakuLokalRoot(openQuickAddOnLaunch: Boolean) {
     fun openEditTransactionSheet(item: TransactionWithDetails) {
         editingTransaction = item
         sheetInitialType = item.transaction.type
+        sheetInitialCategoryId = null
+        sheetInitialDestWalletId = null
         sheetOpenScanOnStart = false
         showTransactionSheet = true
     }
@@ -287,6 +296,10 @@ fun SakuLokalRoot(openQuickAddOnLaunch: Boolean) {
                         currentTab = MainTab.TRANSACTIONS
                     },
                     onOpenExpenseAnalytics = { showExpenseAnalytics = true },
+                    onOpenBudgetPlanner = {
+                        plansInitialSubTab = 0
+                        currentTab = MainTab.PLANS
+                    },
                     onOpenSettings = { showSettingsPage = true },
                     onEditTransaction = ::openEditTransactionSheet,
                     onDeleteTransaction = homeViewModel::deleteTransaction
@@ -315,6 +328,25 @@ fun SakuLokalRoot(openQuickAddOnLaunch: Boolean) {
                 else -> PlansOverviewScreen(
                     recurringRules = homeState.recurringRules,
                     wallets = homeState.wallets,
+                    categories = homeState.categories,
+                    budgetSettings = homeState.budgetSettings,
+                    budgetSummary = homeState.budgetSummary,
+                    hideBalances = homeState.preferences.hideBalances,
+                    initialSubTab = plansInitialSubTab,
+                    onSaveBudgetSettings = homeViewModel::saveBudgetSettings,
+                    onResetBudgetNow = homeViewModel::resetBudgetPeriodNow,
+                    onRecordSalary = { salaryCategoryId ->
+                        openNewTransactionSheet(
+                            type = TransactionType.INCOME,
+                            categoryId = salaryCategoryId
+                        )
+                    },
+                    onRecordGoalTransfer = { walletId ->
+                        openNewTransactionSheet(
+                            type = TransactionType.TRANSFER,
+                            destWalletId = walletId
+                        )
+                    },
                     onToggleRuleActive = homeViewModel::toggleRecurringRuleActive,
                     onDeleteRule = homeViewModel::deleteRecurringRule,
                     onRunDueNow = homeViewModel::runDueRecurringNow,
@@ -332,10 +364,14 @@ fun SakuLokalRoot(openQuickAddOnLaunch: Boolean) {
             defaultWalletId = homeState.preferences.defaultWalletId,
             initialTransaction = editingTransaction,
             initialType = sheetInitialType,
+            initialCategoryId = sheetInitialCategoryId,
+            initialDestWalletId = sheetInitialDestWalletId,
             openReceiptScanOnStart = sheetOpenScanOnStart,
             onDismiss = {
                 showTransactionSheet = false
                 editingTransaction = null
+                sheetInitialCategoryId = null
+                sheetInitialDestWalletId = null
             },
             onSaveCustomCategory = homeViewModel::saveCustomCategory,
             onSave = homeViewModel::saveTransaction

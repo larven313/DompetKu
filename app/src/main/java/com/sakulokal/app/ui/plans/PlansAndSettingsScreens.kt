@@ -40,11 +40,15 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,7 +65,12 @@ import com.sakulokal.app.data.update.GitHubAppUpdater
 import com.sakulokal.app.data.update.ReleaseUpdateInfo
 import com.sakulokal.app.data.update.UpdateCheckResult
 import com.sakulokal.app.domain.calculator.AccountingRules
+import com.sakulokal.app.domain.calculator.BudgetCalculator
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
+import com.sakulokal.app.domain.model.BudgetAllocation
+import com.sakulokal.app.domain.model.BudgetSettings
+import com.sakulokal.app.domain.model.BudgetSummary
+import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.CustomIntervalUnit
 import com.sakulokal.app.domain.model.ImportedTransactionEntry
 import com.sakulokal.app.domain.model.RecurrenceFrequency
@@ -357,6 +366,15 @@ class SettingsViewModel @Inject constructor(
 fun PlansOverviewScreen(
     recurringRules: List<RecurringRule>,
     wallets: List<Wallet>,
+    categories: List<Category>,
+    budgetSettings: BudgetSettings,
+    budgetSummary: BudgetSummary,
+    hideBalances: Boolean,
+    initialSubTab: Int = 0,
+    onSaveBudgetSettings: (BudgetSettings) -> Unit,
+    onResetBudgetNow: () -> Unit,
+    onRecordSalary: (Long?) -> Unit,
+    onRecordGoalTransfer: (Long?) -> Unit,
     onToggleRuleActive: (Long, Boolean) -> Unit,
     onDeleteRule: (Long) -> Unit,
     onRunDueNow: () -> Unit,
@@ -365,6 +383,14 @@ fun PlansOverviewScreen(
     modifier: Modifier = Modifier
 ) {
     val walletMap = remember(wallets) { wallets.associateBy { it.id } }
+    var selectedSubTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
+    var showAddAllocationDialog by remember { mutableStateOf(false) }
+    var editingAllocation by remember { mutableStateOf<BudgetAllocation?>(null) }
+    var showBasisDialog by remember { mutableStateOf(false) }
+
+    val salaryCategoryId = remember(categories, budgetSettings.salaryCategoryId) {
+        BudgetCalculator.resolveSalaryCategoryId(categories, budgetSettings.salaryCategoryId)
+    }
 
     LazyColumn(
         modifier = modifier
@@ -374,128 +400,209 @@ fun PlansOverviewScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = selectedSubTab == 0,
+                    onClick = { selectedSubTab = 0 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Repeat,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text("Jadwal Transaksi Berulang", style = MaterialTheme.typography.titleLarge)
-                    }
-                    Text(
-                        text = "Gaji bulanan, tagihan listrik, sewa rumah, atau langganan otomatis dicatat sesuai jadwal tanpa perlu input ulang.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onOpenNewTransaction,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Buat Jadwal")
-                        }
-                        OutlinedButton(
-                            onClick = onRunDueNow,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Cek Jatuh Tempo")
-                        }
-                    }
+                    Text("Anggaran Gaji", maxLines = 1)
+                }
+                SegmentedButton(
+                    selected = selectedSubTab == 1,
+                    onClick = { selectedSubTab = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                ) {
+                    Text("Berulang (${recurringRules.size})", maxLines = 1)
                 }
             }
         }
 
-        if (recurringRules.isEmpty()) {
+        if (selectedSubTab == 0) {
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text("Belum ada transaksi berulang", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Saat mencatat transaksi baru, centang 'Transaksi Berulang?' untuk menjadwalkan per hari, minggu, bulan, tahun, atau custom.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                BudgetSummaryHeaderCard(
+                    budgetSummary = budgetSummary,
+                    hideBalances = hideBalances,
+                    onRecordSalary = { onRecordSalary(salaryCategoryId) },
+                    onOpenBasisSettings = { showBasisDialog = true },
+                    onResetManualNow = onResetBudgetNow
+                )
             }
-        } else {
-            items(recurringRules, key = { it.id }) { rule ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(rule.title, style = MaterialTheme.typography.titleMedium)
-                            val typeText = when (rule.type) {
-                                TransactionType.INCOME -> "Pemasukan"
-                                TransactionType.TRANSFER -> "Transfer"
-                                else -> "Pengeluaran"
-                            }
-                            val freqText = when (rule.frequency) {
-                                RecurrenceFrequency.DAILY -> "Per Hari"
-                                RecurrenceFrequency.WEEKLY -> "Per Minggu"
-                                RecurrenceFrequency.MONTHLY -> "Per Bulan"
-                                RecurrenceFrequency.YEARLY -> "Per Tahun"
-                                RecurrenceFrequency.CUSTOM -> {
-                                    val unitLabel = when (rule.customIntervalUnit) {
-                                        CustomIntervalUnit.DAYS -> "Hari"
-                                        CustomIntervalUnit.WEEKS -> "Minggu"
-                                        CustomIntervalUnit.MONTHS -> "Bulan"
-                                        CustomIntervalUnit.YEARS -> "Tahun"
-                                    }
-                                    "Setiap ${rule.customIntervalValue} $unitLabel"
-                                }
-                            }
-                            val walletName = walletMap[rule.walletId]?.name ?: "Dompet"
+
+            item {
+                BudgetDistributionCard(
+                    budgetSummary = budgetSummary,
+                    hideBalances = hideBalances,
+                    onAddAllocation = {
+                        editingAllocation = null
+                        showAddAllocationDialog = true
+                    }
+                )
+            }
+
+            if (budgetSummary.items.isEmpty()) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Belum ada pos anggaran", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "$typeText · $freqText · $walletName",
+                                text = "Tambahkan pos persentase seperti Makan, Belanja, Tabungan, atau Investasi yang otomatis kereset saat gaji masuk.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Text(
-                                text = "Berikutnya: ${IndonesianFormatters.formatDate(rule.nextDueAt)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                        }
+                    }
+                }
+            } else {
+                items(budgetSummary.items, key = { "budget_${it.allocation.id}" }) { item ->
+                    BudgetAllocationCard(
+                        item = item,
+                        categories = categories,
+                        wallets = wallets,
+                        hideBalances = hideBalances,
+                        onEdit = {
+                            editingAllocation = item.allocation
+                            showAddAllocationDialog = true
+                        },
+                        onDelete = {
+                            onSaveBudgetSettings(
+                                budgetSettings.copy(
+                                    allocations = budgetSettings.allocations.filterNot { it.id == item.allocation.id }
+                                )
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                        },
+                        onQuickTransfer = onRecordGoalTransfer
+                    )
+                }
+            }
+        } else {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Repeat,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text("Jadwal Transaksi Berulang", style = MaterialTheme.typography.titleLarge)
+                        }
+                        Text(
+                            text = "Gaji bulanan, tagihan listrik, sewa rumah, atau langganan otomatis dicatat sesuai jadwal tanpa perlu input ulang.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onOpenNewTransaction,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Buat Jadwal")
+                            }
+                            OutlinedButton(
+                                onClick = onRunDueNow,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Cek Jatuh Tempo")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (recurringRules.isEmpty()) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Belum ada transaksi berulang", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = IndonesianFormatters.formatRupiah(rule.amountIdr),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                text = "Saat mencatat transaksi baru, centang 'Transaksi Berulang?' untuk menjadwalkan per hari, minggu, bulan, tahun, atau custom.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Switch(
-                                checked = rule.isActive,
-                                onCheckedChange = { active -> onToggleRuleActive(rule.id, active) }
-                            )
-                            IconButton(onClick = { onDeleteRule(rule.id) }) {
-                                Icon(
-                                    imageVector = Icons.Default.DeleteOutline,
-                                    contentDescription = "Hapus jadwal berulang"
+                    }
+                }
+            } else {
+                items(recurringRules, key = { it.id }) { rule ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(rule.title, style = MaterialTheme.typography.titleMedium)
+                                val typeText = when (rule.type) {
+                                    TransactionType.INCOME -> "Pemasukan"
+                                    TransactionType.TRANSFER -> "Transfer"
+                                    else -> "Pengeluaran"
+                                }
+                                val freqText = when (rule.frequency) {
+                                    RecurrenceFrequency.DAILY -> "Per Hari"
+                                    RecurrenceFrequency.WEEKLY -> "Per Minggu"
+                                    RecurrenceFrequency.MONTHLY -> "Per Bulan"
+                                    RecurrenceFrequency.YEARLY -> "Per Tahun"
+                                    RecurrenceFrequency.CUSTOM -> {
+                                        val unitLabel = when (rule.customIntervalUnit) {
+                                            CustomIntervalUnit.DAYS -> "Hari"
+                                            CustomIntervalUnit.WEEKS -> "Minggu"
+                                            CustomIntervalUnit.MONTHS -> "Bulan"
+                                            CustomIntervalUnit.YEARS -> "Tahun"
+                                        }
+                                        "Setiap ${rule.customIntervalValue} $unitLabel"
+                                    }
+                                }
+                                val walletName = walletMap[rule.walletId]?.name ?: "Dompet"
+                                Text(
+                                    text = "$typeText · $freqText · $walletName",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Text(
+                                    text = "Berikutnya: ${IndonesianFormatters.formatDate(rule.nextDueAt)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = IndonesianFormatters.formatRupiah(rule.amountIdr),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Switch(
+                                    checked = rule.isActive,
+                                    onCheckedChange = { active -> onToggleRuleActive(rule.id, active) }
+                                )
+                                IconButton(onClick = { onDeleteRule(rule.id) }) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Hapus jadwal berulang"
+                                    )
+                                }
                             }
                         }
                     }
@@ -515,6 +622,43 @@ fun PlansOverviewScreen(
                 Text("Pengaturan, Data Contoh & Cek Pembaruan")
             }
         }
+    }
+
+    if (showAddAllocationDialog) {
+        BudgetAllocationDialog(
+            initialAllocation = editingAllocation,
+            categories = categories,
+            wallets = wallets,
+            salaryBasisIdr = budgetSummary.salaryBasisIdr,
+            currentTotalPercent = budgetSummary.totalAllocatedPercent,
+            onDismiss = {
+                showAddAllocationDialog = false
+                editingAllocation = null
+            },
+            onSave = { saved ->
+                val nextList = if (saved.id != 0L) {
+                    budgetSettings.allocations.map { if (it.id == saved.id) saved else it }
+                } else {
+                    val nextId = (budgetSettings.allocations.maxOfOrNull { it.id } ?: 0L) + 1L
+                    budgetSettings.allocations + saved.copy(id = nextId)
+                }
+                onSaveBudgetSettings(budgetSettings.copy(allocations = nextList))
+                showAddAllocationDialog = false
+                editingAllocation = null
+            }
+        )
+    }
+
+    if (showBasisDialog) {
+        BudgetBasisSettingsDialog(
+            settings = budgetSettings,
+            categories = categories,
+            onDismiss = { showBasisDialog = false },
+            onSave = { updated ->
+                onSaveBudgetSettings(updated)
+                showBasisDialog = false
+            }
+        )
     }
 }
 

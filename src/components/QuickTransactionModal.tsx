@@ -39,6 +39,8 @@ interface QuickTransactionModalProps {
   defaultWalletId: number | null;
   initialTransaction?: Transaction | null;
   initialType?: TransactionType;
+  initialCategoryId?: number;
+  initialDestWalletId?: number;
   openScanOnStart?: boolean;
   onClose: () => void;
   onCreateCategory: (cat: Omit<Category, 'id'>) => Category;
@@ -58,6 +60,8 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
   defaultWalletId,
   initialTransaction,
   initialType = 'EXPENSE',
+  initialCategoryId,
+  initialDestWalletId,
   openScanOnStart = false,
   onClose,
   onCreateCategory,
@@ -91,6 +95,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
   );
   const [destWalletId, setDestWalletId] = useState(
     initialTransaction?.destinationWalletId ??
+      initialDestWalletId ??
       wallets.find((w) => w.id !== (initialTransaction?.sourceWalletId ?? defaultWalletId ?? wallets[0]?.id))?.id ??
       wallets[0]?.id ??
       1
@@ -101,15 +106,22 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
     return categories.filter((c) => !c.parentId && c.kind === kind);
   }, [categories, type]);
 
-  const [categoryId, setCategoryId] = useState<number>(
-    () =>
-      initialTransaction?.categoryId ??
-      categories.find((c) => !c.parentId && c.kind === (type === 'INCOME' ? 'INCOME' : 'EXPENSE'))?.id ??
-      1
-  );
-  const [subCategoryId, setSubCategoryId] = useState<number | undefined>(
-    () => initialTransaction?.subCategoryId
-  );
+  const [categoryId, setCategoryId] = useState<number>(() => {
+    if (initialTransaction?.categoryId != null) return initialTransaction.categoryId;
+    if (initialCategoryId != null) {
+      const target = categories.find((c) => c.id === initialCategoryId);
+      if (target) return target.parentId ?? target.id;
+    }
+    return categories.find((c) => !c.parentId && c.kind === (type === 'INCOME' ? 'INCOME' : 'EXPENSE'))?.id ?? 1;
+  });
+  const [subCategoryId, setSubCategoryId] = useState<number | undefined>(() => {
+    if (initialTransaction?.subCategoryId != null) return initialTransaction.subCategoryId;
+    if (initialCategoryId != null) {
+      const target = categories.find((c) => c.id === initialCategoryId);
+      if (target?.parentId != null) return target.id;
+    }
+    return undefined;
+  });
 
   const subCategories = useMemo(
     () => categories.filter((c) => c.parentId === categoryId),

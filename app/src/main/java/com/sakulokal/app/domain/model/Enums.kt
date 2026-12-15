@@ -71,3 +71,17 @@ enum class NotificationMode {
     AUTO_RECORD,
     DRAFT_QUEUE
 }
+
+enum class BudgetTargetKind {
+    EXPENSE_CATEGORY,
+    SAVINGS,
+    INVESTMENT
+}
+
+enum class BudgetAllocationStatus {
+    AMAN,
+    HAMPIR_HABIS,
+    MELEBIHI,
+    TERCAPAI
+}
+

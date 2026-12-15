@@ -154,6 +154,48 @@ data class ImportedTransactionEntry(
     val receiptCode: String? = null
 )
 
+data class BudgetAllocation(
+    val id: Long = 0L,
+    val name: String,
+    val targetKind: BudgetTargetKind = BudgetTargetKind.EXPENSE_CATEGORY,
+    val percentage: Int = 10,
+    val categoryId: Long? = null,
+    val walletId: Long? = null,
+    val iconKey: String = "category",
+    val colorHex: Long = 0xFF047857L
+)
+
+data class BudgetSettings(
+    val salaryCategoryId: Long? = null,
+    val manualBaseSalaryIdr: Long = 0L,
+    val lastManualResetAt: Long? = null,
+    val lastManualResetAnchorTxId: Long? = null,
+    val allocations: List<BudgetAllocation> = emptyList()
+)
+
+data class BudgetAllocationProgress(
+    val allocation: BudgetAllocation,
+    val allocatedIdr: Long,
+    val usedIdr: Long,
+    val remainingIdr: Long,
+    val progressRatio: Float,
+    val status: BudgetAllocationStatus
+)
+
+data class BudgetSummary(
+    val periodStartAt: Long? = null,
+    val lastSalaryTx: Transaction? = null,
+    val salaryBasisIdr: Long = 0L,
+    val isUsingManualBasis: Boolean = true,
+    val totalAllocatedPercent: Int = 0,
+    val remainingPercent: Int = 100,
+    val totalAllocatedIdr: Long = 0L,
+    val totalExpenseUsedIdr: Long = 0L,
+    val totalSavedAndInvestedIdr: Long = 0L,
+    val totalUsedIdr: Long = 0L,
+    val items: List<BudgetAllocationProgress> = emptyList()
+)
+
 data class HomeUiState(
     val preferences: AppPreferences = AppPreferences(),
     val summary: CashflowSummary = CashflowSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
@@ -162,5 +204,8 @@ data class HomeUiState(
     val recurringRules: List<RecurringRule> = emptyList(),
     val recentTransactions: List<TransactionWithDetails> = emptyList(),
     val allPostedTransactions: List<TransactionWithDetails> = emptyList(),
-    val draftCount: Int = 0
+    val draftCount: Int = 0,
+    val budgetSettings: BudgetSettings = BudgetSettings(),
+    val budgetSummary: BudgetSummary = BudgetSummary()
 )
+

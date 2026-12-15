@@ -1,6 +1,7 @@
 package com.sakulokal.app.domain.repository
 
 import com.sakulokal.app.domain.model.AppPreferences
+import com.sakulokal.app.domain.model.BudgetSettings
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.Transaction
@@ -14,6 +15,7 @@ interface FinanceRepository {
     fun observeWallets(): Flow<List<Wallet>>
     fun observeCategories(): Flow<List<Category>>
     fun observeRecurringRules(): Flow<List<RecurringRule>>
+    fun observeBudgetSettings(): Flow<BudgetSettings>
     fun observePostedTransactions(): Flow<List<TransactionWithDetails>>
     fun observeDraftTransactions(): Flow<List<TransactionWithDetails>>
     fun observeDraftCount(): Flow<Int>
@@ -38,6 +40,9 @@ interface FinanceRepository {
     suspend fun toggleRecurringRuleActive(ruleId: Long, active: Boolean)
     suspend fun deleteRecurringRule(ruleId: Long)
     suspend fun processDueRecurringRules(nowMillis: Long = System.currentTimeMillis()): Int
+
+    suspend fun saveBudgetSettings(settings: BudgetSettings)
+    suspend fun resetBudgetPeriodNow()
 
     suspend fun confirmDraftTransaction(transactionId: Long)
     suspend fun softDeleteTransaction(transactionId: Long): Transaction?

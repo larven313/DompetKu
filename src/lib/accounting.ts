@@ -1,4 +1,7 @@
 import {
+  BudgetAllocation,
+  BudgetSettings,
+  Category,
   CustomIntervalUnit,
   RecurrenceFrequency,
   Transaction,
@@ -244,3 +247,309 @@ export function calculateSummary(transactions: Transaction[], wallets: Wallet[],
     netWorth: liquid + investments - creditLiability,
   };
 }
+
+export type BudgetAllocationStatus = 'AMAN' | 'HAMPIR_HABIS' | 'MELEBIHI' | 'TERCAPAI';
+
+export interface BudgetAllocationProgress {
+  allocation: BudgetAllocation;
+  allocatedIdr: number;
+  usedIdr: number;
+  remainingIdr: number;
+  progressRatio: number;
+  status: BudgetAllocationStatus;
+}
+
+export interface BudgetSummary {
+  periodStartAt: number | null;
+  lastSalaryTx: Transaction | null;
+  salaryBasisIdr: number;
+  isUsingManualBasis: boolean;
+  totalAllocatedPercent: number;
+  remainingPercent: number;
+  totalAllocatedIdr: number;
+  totalExpenseUsedIdr: number;
+  totalSavedAndInvestedIdr: number;
+  totalUsedIdr: number;
+  items: BudgetAllocationProgress[];
+}
+
+function startOfDayMillis(epochMillis: number): number {
+  const d = new Date(epochMillis);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0).getTime();
+}
+
+export function resolveSalaryCategoryId(categories: Category[], configuredId: number | null): number | null {
+  if (configuredId != null && categories.some((c) => c.id === configuredId)) {
+    return configuredId;
+  }
+  const byName = categories.find(
+    (c) => !c.parentId && c.kind === 'INCOME' && c.name.toLowerCase().includes('gaji')
+  );
+  if (byName) return byName.id;
+  const byIcon = categories.find((c) => !c.parentId && c.kind === 'INCOME' && c.iconKey === 'salary');
+  return byIcon?.id ?? null;
+}
+
+export function isSalaryTransaction(
+  tx: Transaction,
+  categories: Category[],
+  salaryCategoryId: number | null
+): boolean {
+  if (tx.type !== 'INCOME' || tx.isDraft || tx.deletedAt) return false;
+  const targetCatId = resolveSalaryCategoryId(categories, salaryCategoryId);
+  if (targetCatId != null) {
+    if (tx.categoryId === targetCatId || tx.subCategoryId === targetCatId) return true;
+    const subCat = tx.subCategoryId != null ? categories.find((c) => c.id === tx.subCategoryId) : undefined;
+    if (subCat?.parentId === targetCatId) return true;
+  }
+  const txCat = tx.categoryId != null ? categories.find((c) => c.id === tx.categoryId) : undefined;
+  const txSub = tx.subCategoryId != null ? categories.find((c) => c.id === tx.subCategoryId) : undefined;
+  return (
+    txCat?.iconKey === 'salary' ||
+    txSub?.iconKey === 'salary' ||
+    (txCat?.name.toLowerCase().includes('gaji') ?? false) ||
+    (txSub?.name.toLowerCase().includes('gaji') ?? false)
+  );
+}
+
+export function createDefaultBudgetSettings(categories: Category[]): BudgetSettings {
+  const findExpCat = (keyword: string, fallbackIdx: number): Category | undefined =>
+    categories.find((c) => !c.parentId && c.kind === 'EXPENSE' && c.name.toLowerCase().includes(keyword)) ??
+    categories.filter((c) => !c.parentId && c.kind === 'EXPENSE')[fallbackIdx];
+
+  const foodCat = findExpCat('makan', 0);
+  const billsCat = findExpCat('tagihan', 1);
+  const groceriesCat = findExpCat('belanja', 3);
+  const salaryCatId = resolveSalaryCategoryId(categories, null);
+
+  return {
+    salaryCategoryId: salaryCatId,
+    manualBaseSalaryIdr: 0,
+    lastManualResetAt: null,
+    lastManualResetAnchorTxId: null,
+    allocations: [
+      {
+        id: 1,
+        name: 'Makan & Minuman',
+        targetKind: 'EXPENSE_CATEGORY',
+        percentage: 30,
+        categoryId: foodCat?.id,
+        iconKey: foodCat?.iconKey ?? 'food',
+        colorHex: foodCat?.colorHex ?? '#EA580C',
+      },
+      {
+        id: 2,
+        name: 'Belanja & Kebutuhan',
+        targetKind: 'EXPENSE_CATEGORY',
+        percentage: 20,
+        categoryId: groceriesCat?.id,
+        iconKey: groceriesCat?.iconKey ?? 'groceries',
+        colorHex: groceriesCat?.colorHex ?? '#0D9488',
+      },
+      {
+        id: 3,
+        name: 'Tagihan & Utilitas',
+        targetKind: 'EXPENSE_CATEGORY',
+        percentage: 20,
+        categoryId: billsCat?.id,
+        iconKey: billsCat?.iconKey ?? 'bills',
+        colorHex: billsCat?.colorHex ?? '#0284C7',
+      },
+      {
+        id: 4,
+        name: 'Tabungan',
+        targetKind: 'SAVINGS',
+        percentage: 20,
+        iconKey: 'wallet',
+        colorHex: '#047857',
+      },
+      {
+        id: 5,
+        name: 'Investasi',
+        targetKind: 'INVESTMENT',
+        percentage: 10,
+        iconKey: 'invest',
+        colorHex: '#7C3AED',
+      },
+    ],
+  };
+}
+
+export function calculateBudgetSummary(
+  transactions: Transaction[],
+  wallets: Wallet[],
+  categories: Category[],
+  settings: BudgetSettings
+): BudgetSummary {
+  const posted = transactions.filter((tx) => !tx.isDraft && !tx.deletedAt);
+  const salaryCatId = resolveSalaryCategoryId(categories, settings.salaryCategoryId);
+
+  const salaryTxs = posted
+    .filter((tx) => isSalaryTransaction(tx, categories, salaryCatId))
+    .sort((a, b) => {
+      const dayDiff = startOfDayMillis(b.occurredAt) - startOfDayMillis(a.occurredAt);
+      if (dayDiff !== 0) return dayDiff;
+      if (b.id !== a.id) return b.id - a.id;
+      return b.occurredAt - a.occurredAt;
+    });
+
+  const latestSalary = salaryTxs[0] ?? null;
+  const manualResetAt = settings.lastManualResetAt ?? 0;
+  const manualAnchorId = settings.lastManualResetAnchorTxId ?? 0;
+
+  const isManualResetNewer =
+    manualResetAt > 0 &&
+    (latestSalary == null ||
+      (startOfDayMillis(manualResetAt) > startOfDayMillis(latestSalary.occurredAt)) ||
+      (startOfDayMillis(manualResetAt) === startOfDayMillis(latestSalary.occurredAt) &&
+        manualAnchorId >= latestSalary.id));
+
+  const activeSalaryTx = isManualResetNewer ? null : latestSalary;
+  const periodStartAt = isManualResetNewer
+    ? manualResetAt
+    : activeSalaryTx != null
+    ? activeSalaryTx.occurredAt
+    : null;
+
+  const isUsingManualBasis = activeSalaryTx == null;
+  const salaryBasisIdr =
+    activeSalaryTx != null ? activeSalaryTx.amountIdr : Math.max(0, settings.manualBaseSalaryIdr);
+
+  const periodTxs = posted.filter((tx) => {
+    if (isManualResetNewer) {
+      const txDay = startOfDayMillis(tx.occurredAt);
+      const resetDay = startOfDayMillis(manualResetAt);
+      if (txDay < resetDay) return false;
+      if (txDay === resetDay && tx.id <= manualAnchorId) return false;
+      return true;
+    }
+    if (activeSalaryTx == null) return true;
+    if (tx.id === activeSalaryTx.id) return false;
+    const txDay = startOfDayMillis(tx.occurredAt);
+    const salaryDay = startOfDayMillis(activeSalaryTx.occurredAt);
+    if (txDay < salaryDay) return false;
+    if (txDay === salaryDay && tx.id < activeSalaryTx.id) return false;
+    return true;
+  });
+
+  const walletsById = new Map<number, Wallet>();
+  for (const w of wallets) walletsById.set(w.id, w);
+
+  const categoriesById = new Map<number, Category>();
+  for (const c of categories) categoriesById.set(c.id, c);
+
+  const matchesCategory = (
+    targetCategoryId: number | undefined,
+    txCategoryId: number | undefined,
+    txSubCategoryId: number | undefined
+  ): boolean => {
+    if (targetCategoryId == null) return false;
+    const targetCat = categoriesById.get(targetCategoryId);
+    if (targetCat?.parentId != null) {
+      return txSubCategoryId === targetCategoryId || txCategoryId === targetCategoryId;
+    }
+    if (txCategoryId === targetCategoryId || txSubCategoryId === targetCategoryId) return true;
+    if (txSubCategoryId != null) {
+      return categoriesById.get(txSubCategoryId)?.parentId === targetCategoryId;
+    }
+    return false;
+  };
+
+  let totalExpenseUsedIdr = 0;
+  let totalSavedAndInvestedIdr = 0;
+
+  const items: BudgetAllocationProgress[] = settings.allocations.map((alloc) => {
+    const allocatedIdr = Math.round((salaryBasisIdr * alloc.percentage) / 100);
+    let usedIdr = 0;
+
+    if (alloc.targetKind === 'EXPENSE_CATEGORY') {
+      for (const tx of periodTxs) {
+        if (tx.type !== 'EXPENSE') continue;
+        if (tx.splits.length > 0) {
+          for (const sp of tx.splits) {
+            if (matchesCategory(alloc.categoryId, sp.categoryId, sp.subCategoryId)) {
+              usedIdr += sp.amountIdr;
+            }
+          }
+        } else if (matchesCategory(alloc.categoryId, tx.categoryId, tx.subCategoryId)) {
+          usedIdr += tx.amountIdr;
+        }
+      }
+      totalExpenseUsedIdr += usedIdr;
+    } else {
+      const isSavings = alloc.targetKind === 'SAVINGS';
+      for (const tx of periodTxs) {
+        if (tx.type === 'TRANSFER' && tx.destinationWalletId != null) {
+          const dest = walletsById.get(tx.destinationWalletId);
+          if (!dest) continue;
+          const matchesSpecificWallet = alloc.walletId != null && dest.id === alloc.walletId;
+          const matchesDefaultType =
+            alloc.walletId == null &&
+            (isSavings
+              ? dest.type === 'SAVINGS_DEPOSIT' ||
+                dest.name.toLowerCase().includes('tabung') ||
+                dest.name.toLowerCase().includes('deposito')
+              : dest.type === 'INVESTMENT' ||
+                dest.name.toLowerCase().includes('invest') ||
+                dest.name.toLowerCase().includes('reksa') ||
+                dest.name.toLowerCase().includes('saham') ||
+                dest.name.toLowerCase().includes('bibit') ||
+                dest.name.toLowerCase().includes('emas'));
+          if (matchesSpecificWallet || matchesDefaultType) {
+            usedIdr += tx.amountIdr;
+          }
+        } else if (tx.type === 'EXPENSE' && alloc.categoryId != null) {
+          if (tx.splits.length > 0) {
+            for (const sp of tx.splits) {
+              if (matchesCategory(alloc.categoryId, sp.categoryId, sp.subCategoryId)) {
+                usedIdr += sp.amountIdr;
+              }
+            }
+          } else if (matchesCategory(alloc.categoryId, tx.categoryId, tx.subCategoryId)) {
+            usedIdr += tx.amountIdr;
+          }
+        }
+      }
+      totalSavedAndInvestedIdr += usedIdr;
+    }
+
+    const remainingIdr = allocatedIdr - usedIdr;
+    const progressRatio = allocatedIdr > 0 ? usedIdr / allocatedIdr : usedIdr > 0 ? 1 : 0;
+
+    let status: BudgetAllocationStatus = 'AMAN';
+    if (alloc.targetKind === 'EXPENSE_CATEGORY') {
+      if (allocatedIdr > 0 && usedIdr > allocatedIdr) status = 'MELEBIHI';
+      else if (allocatedIdr === 0 && usedIdr > 0) status = 'MELEBIHI';
+      else if (progressRatio >= 0.8) status = 'HAMPIR_HABIS';
+    } else {
+      if (allocatedIdr > 0 && usedIdr >= allocatedIdr) status = 'TERCAPAI';
+    }
+
+    return {
+      allocation: alloc,
+      allocatedIdr,
+      usedIdr,
+      remainingIdr,
+      progressRatio,
+      status,
+    };
+  });
+
+  const totalAllocatedPercent = settings.allocations.reduce((sum, a) => sum + a.percentage, 0);
+  const totalAllocatedIdr = items.reduce((sum, item) => sum + item.allocatedIdr, 0);
+
+  return {
+    periodStartAt,
+    lastSalaryTx: activeSalaryTx,
+    salaryBasisIdr,
+    isUsingManualBasis,
+    totalAllocatedPercent,
+    remainingPercent: 100 - totalAllocatedPercent,
+    totalAllocatedIdr,
+    totalExpenseUsedIdr,
+    totalSavedAndInvestedIdr,
+    totalUsedIdr: totalExpenseUsedIdr + totalSavedAndInvestedIdr,
+    items,
+  };
+}
+

@@ -19,17 +19,21 @@ import {
   TuneIcon,
 } from './components/Icons';
 import { ArchitectureView } from './components/ArchitectureView';
+import { BudgetPlannerView, HomeBudgetPreviewCard } from './components/BudgetPlannerView';
 import { CategoryDropdown } from './components/CategoryDropdown';
 import { ExpenseAnalyticsView, HomeExpenseChartPreviewCard } from './components/ExpenseAnalyticsView';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
 import { RupiahInput } from './components/RupiahInput';
 import {
+  calculateBudgetSummary,
   calculateSummary,
   calculateWalletDeltas,
   computeNextOccurrence,
+  createDefaultBudgetSettings,
   formatDateId,
   formatRupiah,
   fromDateInputValue,
+  isSalaryTransaction,
   toDateInputValue,
 } from './lib/accounting';
 import {
@@ -42,6 +46,7 @@ import {
 } from './lib/portability';
 import {
   AppPreferences,
+  BudgetSettings,
   Category,
   DateFilterPreset,
   RecurringConfigInput,
@@ -87,6 +92,7 @@ interface PersistedState {
   categories: Category[];
   recurringRules: RecurringRule[];
   transactions: Transaction[];
+  budgetSettings: BudgetSettings;
   nextId: number;
 }
 
@@ -112,6 +118,7 @@ function createEmptyState(cycleStartDay = 1, appLockEnabled = false): PersistedS
     categories: DEFAULT_CATEGORIES,
     recurringRules: [],
     transactions: [],
+    budgetSettings: createDefaultBudgetSettings(DEFAULT_CATEGORIES),
     nextId: 200,
   };
 }
@@ -136,6 +143,7 @@ function createSampleState(cycleStartDay = 1, appLockEnabled = false): Persisted
       { id: 5, name: 'ShopeePay', type: 'EWALLET', balanceIdr: 310_000, initialBalanceIdr: 310_000 },
     ],
     categories: DEFAULT_CATEGORIES,
+    budgetSettings: createDefaultBudgetSettings(DEFAULT_CATEGORIES),
     recurringRules: [
       {
         id: 50,
@@ -290,10 +298,15 @@ export default function App() {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as PersistedState;
+        const cats = parsed.categories?.length ? parsed.categories : DEFAULT_CATEGORIES;
         return {
           ...parsed,
-          categories: parsed.categories?.length ? parsed.categories : DEFAULT_CATEGORIES,
+          categories: cats,
           recurringRules: parsed.recurringRules ?? [],
+          budgetSettings:
+            parsed.budgetSettings && Array.isArray(parsed.budgetSettings.allocations)
+              ? parsed.budgetSettings
+              : createDefaultBudgetSettings(cats),
         };
       }
     } catch {
@@ -312,6 +325,7 @@ export default function App() {
       categories: DEFAULT_CATEGORIES,
       recurringRules: [],
       transactions: [],
+      budgetSettings: createDefaultBudgetSettings(DEFAULT_CATEGORIES),
       nextId: 200,
     };
   });
@@ -329,11 +343,14 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [txSubTab, setTxSubTab] = useState<'history' | 'drafts'>('history');
+  const [plansSubTab, setPlansSubTab] = useState<'budget' | 'recurring'>('budget');
 
   const [modalConfig, setModalConfig] = useState<{
     open: boolean;
     editingTx: Transaction | null;
     initialType: TransactionType;
+    initialCategoryId?: number;
+    initialDestWalletId?: number;
     openScan: boolean;
   }>({ open: false, editingTx: null, initialType: 'EXPENSE', openScan: false });
 
@@ -367,6 +384,17 @@ export default function App() {
   const summary = useMemo(
     () => calculateSummary(state.transactions, state.wallets, state.preferences.cycleStartDay),
     [state.transactions, state.wallets, state.preferences.cycleStartDay]
+  );
+
+  const budgetSummary = useMemo(
+    () =>
+      calculateBudgetSummary(
+        state.transactions,
+        state.wallets,
+        state.categories,
+        state.budgetSettings
+      ),
+    [state.transactions, state.wallets, state.categories, state.budgetSettings]
   );
 
   const postedTransactions = useMemo(
@@ -511,8 +539,15 @@ export default function App() {
           nextId += 1;
           nextRecurring = [newRule, ...prev.recurringRules];
         }
+        const triggersSalaryReset = isSalaryTransaction(
+          newTx,
+          prev.categories,
+          prev.budgetSettings.salaryCategoryId
+        );
         setToast({
-          message: recurring
+          message: triggersSalaryReset
+            ? 'Gaji tercatat! Anggaran periode baru telah direset.'
+            : recurring
             ? 'Transaksi & jadwal berulang tersimpan'
             : 'Transaksi tersimpan atomik',
         });
@@ -543,6 +578,7 @@ export default function App() {
   const handleRunDueRecurring = () => {
     const now = Date.now();
     let createdCount = 0;
+    let salaryTriggered = false;
     setState((prev) => {
       let nextWallets = prev.wallets;
       const addedTxs: Transaction[] = [];
@@ -572,6 +608,9 @@ export default function App() {
           };
           nextId += 1;
           createdCount += 1;
+          if (isSalaryTransaction(newTx, prev.categories, prev.budgetSettings.salaryCategoryId)) {
+            salaryTriggered = true;
+          }
           addedTxs.push(newTx);
           nextWallets = applyWalletDeltas(nextWallets, calculateWalletDeltas(newTx), 1);
           nextDue = computeNextOccurrence(
@@ -596,7 +635,9 @@ export default function App() {
     setToast({
       message:
         createdCount > 0
-          ? `${createdCount} transaksi berulang jatuh tempo dicatat`
+          ? salaryTriggered
+            ? `${createdCount} transaksi berulang dicatat & anggaran periode baru direset`
+            : `${createdCount} transaksi berulang jatuh tempo dicatat`
           : 'Belum ada transaksi berulang yang jatuh tempo',
     });
   };
@@ -1002,6 +1043,15 @@ export default function App() {
                 onOpenAnalytics={() => setActiveTab('analytics')}
               />
 
+              <HomeBudgetPreviewCard
+                budgetSummary={budgetSummary}
+                hideBalances={state.preferences.hideBalances}
+                onOpenBudget={() => {
+                  setPlansSubTab('budget');
+                  setActiveTab('plans');
+                }}
+              />
+
               <section className="bg-white border border-slate-200 rounded-2xl p-5">
                 <div className="flex items-center justify-between mb-3">
                   <h2 className="text-base font-semibold text-slate-900">Transaksi Terbaru</h2>
@@ -1280,111 +1330,180 @@ export default function App() {
 
         {activeTab === 'plans' && (
           <div className="space-y-4">
-            <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900">Jadwal Transaksi Berulang</h1>
-                  <p className="text-sm text-slate-500">
-                    Kelola pemasukan rutin (gaji) dan tagihan berkala (listrik, sewa rumah).
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setModalConfig({ open: true, editingTx: null, initialType: 'EXPENSE', openScan: false })
-                    }
-                    className="min-h-[44px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
-                  >
-                    Buat Jadwal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRunDueRecurring}
-                    className="min-h-[44px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Cek Jatuh Tempo
-                  </button>
-                </div>
-              </div>
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setPlansSubTab('budget')}
+                className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+                  plansSubTab === 'budget'
+                    ? 'bg-white text-emerald-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Anggaran Gaji
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlansSubTab('recurring')}
+                className={`min-h-[40px] px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
+                  plansSubTab === 'recurring'
+                    ? 'bg-white text-emerald-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Transaksi Berulang ({state.recurringRules.length})
+              </button>
+            </div>
 
-              {state.recurringRules.length === 0 ? (
-                <p className="text-sm text-slate-500 py-4">
-                  Belum ada jadwal berulang. Centang "Transaksi Berulang?" saat mencatat transaksi baru.
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {state.recurringRules.map((rule) => {
-                    const wallet = state.wallets.find((w) => w.id === rule.walletId);
-                    const freqText =
-                      rule.frequency === 'DAILY'
-                        ? 'Per Hari'
-                        : rule.frequency === 'WEEKLY'
-                        ? 'Per Minggu'
-                        : rule.frequency === 'MONTHLY'
-                        ? 'Per Bulan'
-                        : rule.frequency === 'YEARLY'
-                        ? 'Per Tahun'
-                        : `Setiap ${rule.customIntervalValue} ${rule.customIntervalUnit}`;
-                    return (
-                      <div key={rule.id} className="py-3.5 flex items-center justify-between gap-4">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-emerald-700">
-                              <RepeatIcon />
-                            </span>
-                            <p className="text-sm font-semibold text-slate-900 truncate">{rule.title}</p>
-                          </div>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            {TYPE_LABELS[rule.type]} · {freqText} · {wallet?.name ?? 'Dompet'} · Berikutnya{' '}
-                            {formatDateId(rule.nextDueAt)}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-3 shrink-0">
-                          <span className="text-sm font-semibold font-mono-num text-slate-900">
-                            {formatRupiah(rule.amountIdr)}
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={rule.isActive}
-                            aria-label="Aktifkan jadwal berulang"
-                            onChange={(e) =>
-                              setState((p) => ({
-                                ...p,
-                                recurringRules: p.recurringRules.map((r) =>
-                                  r.id === rule.id ? { ...r, isActive: e.target.checked } : r
-                                ),
-                              }))
-                            }
-                            className="h-4 w-4 accent-emerald-700"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setState((p) => ({
-                                ...p,
-                                recurringRules: p.recurringRules.filter((r) => r.id !== rule.id),
-                              }))
-                            }
-                            aria-label="Hapus jadwal"
-                            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-700"
-                          >
-                            <DeleteOutlineIcon />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+            {plansSubTab === 'budget' ? (
+              <BudgetPlannerView
+                settings={state.budgetSettings}
+                budgetSummary={budgetSummary}
+                categories={state.categories}
+                wallets={state.wallets}
+                hideBalances={state.preferences.hideBalances}
+                onSaveSettings={(nextBudgetSettings) => {
+                  setState((p) => ({ ...p, budgetSettings: nextBudgetSettings }));
+                  setToast({ message: 'Pengaturan anggaran disimpan' });
+                }}
+                onResetManualNow={() => {
+                  const maxTxId = state.transactions.reduce((m, t) => Math.max(m, t.id), 0);
+                  setState((p) => ({
+                    ...p,
+                    budgetSettings: {
+                      ...p.budgetSettings,
+                      lastManualResetAt: Date.now(),
+                      lastManualResetAnchorTxId: maxTxId,
+                    },
+                  }));
+                  setToast({ message: 'Periode anggaran direset mulai sekarang' });
+                }}
+                onRecordSalary={(salaryCategoryId) =>
+                  setModalConfig({
+                    open: true,
+                    editingTx: null,
+                    initialType: 'INCOME',
+                    initialCategoryId: salaryCategoryId ?? undefined,
+                    openScan: false,
+                  })
+                }
+                onRecordTransferToTarget={(walletId) =>
+                  setModalConfig({
+                    open: true,
+                    editingTx: null,
+                    initialType: 'TRANSFER',
+                    initialDestWalletId: walletId,
+                    openScan: false,
+                  })
+                }
+              />
+            ) : (
+              <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-xl font-bold text-slate-900">Jadwal Transaksi Berulang</h1>
+                    <p className="text-sm text-slate-500">
+                      Kelola pemasukan rutin (gaji) dan tagihan berkala (listrik, sewa rumah).
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModalConfig({ open: true, editingTx: null, initialType: 'EXPENSE', openScan: false })
+                      }
+                      className="min-h-[44px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
+                    >
+                      Buat Jadwal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRunDueRecurring}
+                      className="min-h-[44px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Cek Jatuh Tempo
+                    </button>
+                  </div>
                 </div>
-              )}
-            </section>
+
+                {state.recurringRules.length === 0 ? (
+                  <p className="text-sm text-slate-500 py-4">
+                    Belum ada jadwal berulang. Centang "Transaksi Berulang?" saat mencatat transaksi baru.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {state.recurringRules.map((rule) => {
+                      const wallet = state.wallets.find((w) => w.id === rule.walletId);
+                      const freqText =
+                        rule.frequency === 'DAILY'
+                          ? 'Per Hari'
+                          : rule.frequency === 'WEEKLY'
+                          ? 'Per Minggu'
+                          : rule.frequency === 'MONTHLY'
+                          ? 'Per Bulan'
+                          : rule.frequency === 'YEARLY'
+                          ? 'Per Tahun'
+                          : `Setiap ${rule.customIntervalValue} ${rule.customIntervalUnit}`;
+                      return (
+                        <div key={rule.id} className="py-3.5 flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-emerald-700">
+                                <RepeatIcon />
+                              </span>
+                              <p className="text-sm font-semibold text-slate-900 truncate">{rule.title}</p>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {TYPE_LABELS[rule.type]} · {freqText} · {wallet?.name ?? 'Dompet'} · Berikutnya{' '}
+                              {formatDateId(rule.nextDueAt)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span className="text-sm font-semibold font-mono-num text-slate-900">
+                              {formatRupiah(rule.amountIdr)}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={rule.isActive}
+                              aria-label="Aktifkan jadwal berulang"
+                              onChange={(e) =>
+                                setState((p) => ({
+                                  ...p,
+                                  recurringRules: p.recurringRules.map((r) =>
+                                    r.id === rule.id ? { ...r, isActive: e.target.checked } : r
+                                  ),
+                                }))
+                              }
+                              className="h-4 w-4 accent-emerald-700"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setState((p) => ({
+                                  ...p,
+                                  recurringRules: p.recurringRules.filter((r) => r.id !== rule.id),
+                                }))
+                              }
+                              aria-label="Hapus jadwal"
+                              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-700"
+                            >
+                              <DeleteOutlineIcon />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
 
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
               className="w-full md:hidden min-h-[48px] px-4 rounded-2xl bg-white border border-slate-200 text-sm font-semibold text-slate-800"
             >
-              Pengaturan & Data Lokal
+              Pengaturan &amp; Data Lokal
             </button>
           </div>
         )}
@@ -1755,6 +1874,8 @@ export default function App() {
           defaultWalletId={state.preferences.defaultWalletId}
           initialTransaction={modalConfig.editingTx}
           initialType={modalConfig.initialType}
+          initialCategoryId={modalConfig.initialCategoryId}
+          initialDestWalletId={modalConfig.initialDestWalletId}
           openScanOnStart={modalConfig.openScan}
           onClose={() => setModalConfig({ open: false, editingTx: null, initialType: 'EXPENSE', openScan: false })}
           onCreateCategory={handleCreateCategory}

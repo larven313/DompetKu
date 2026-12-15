@@ -128,6 +128,8 @@ fun QuickTransactionSheet(
     defaultWalletId: Long?,
     initialTransaction: TransactionWithDetails? = null,
     initialType: TransactionType = TransactionType.EXPENSE,
+    initialCategoryId: Long? = null,
+    initialDestWalletId: Long? = null,
     openReceiptScanOnStart: Boolean = false,
     onDismiss: () -> Unit,
     onSaveCustomCategory: (Category, (Long) -> Unit) -> Unit,
@@ -162,6 +164,7 @@ fun QuickTransactionSheet(
     var destinationWalletId by remember(existing?.id) {
         mutableStateOf(
             existing?.destinationWalletId
+                ?: initialDestWalletId
                 ?: wallets.firstOrNull { it.id != sourceWalletId }?.id
         )
     }
@@ -174,11 +177,20 @@ fun QuickTransactionSheet(
     var selectedCategoryId by remember(existing?.id) {
         mutableStateOf(
             existing?.categoryId
+                ?: initialCategoryId?.let { id ->
+                    val target = categories.firstOrNull { it.id == id }
+                    target?.parentId ?: target?.id
+                }
                 ?: parentCategories.firstOrNull()?.id
         )
     }
     var selectedSubCategoryId by remember(existing?.id) {
-        mutableStateOf(existing?.subCategoryId)
+        mutableStateOf(
+            existing?.subCategoryId
+                ?: initialCategoryId?.let { id ->
+                    categories.firstOrNull { it.id == id && it.parentId != null }?.id
+                }
+        )
     }
 
     val subCategoriesForSelected = remember(categories, selectedCategoryId) {

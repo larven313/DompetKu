@@ -66,6 +66,7 @@ object CategoryIconCatalog {
         CategoryIconOption("salary", "Gaji", Icons.Default.Payments),
         CategoryIconOption("bonus", "Kerja / Bonus", Icons.Default.Work),
         CategoryIconOption("invest", "Investasi", Icons.Default.TrendingUp),
+        CategoryIconOption("wallet", "Tabungan", Icons.Default.AccountBalanceWallet),
         CategoryIconOption("gift", "Hadiah", Icons.Default.CardGiftcard),
         CategoryIconOption("category", "Umum", Icons.Default.Category)
     )
