@@ -9,6 +9,7 @@ import {
 import { CategoryDropdown } from './CategoryDropdown';
 import { CategoryDeleteConfirmModal, CategoryFormModal } from './CategoryFormModal';
 import { RupiahInput } from './RupiahInput';
+import { WalletBrandBadge } from './WalletBrandBadge';
 import {
   evaluateMiniCalculator,
   formatDateId,
@@ -558,13 +559,14 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
                       if (alt) setDestWalletId(alt.id);
                     }
                   }}
-                  className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                  className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-colors ${
                     sourceWalletId === w.id
                       ? 'bg-emerald-700 text-white border-emerald-700'
                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  {w.name} ({formatRupiah(w.balanceIdr)})
+                  <WalletBrandBadge name={w.name} type={w.type} iconKey={w.iconKey} size={22} />
+                  <span>{w.name} ({formatRupiah(w.balanceIdr)})</span>
                 </button>
               ))}
             </div>
@@ -589,13 +591,14 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
                           key={w.id}
                           type="button"
                           onClick={() => setDestWalletId(w.id)}
-                          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                          className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-colors ${
                             destWalletId === w.id
                               ? 'bg-emerald-700 text-white border-emerald-700'
                               : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                           }`}
                         >
-                          {w.name}
+                          <WalletBrandBadge name={w.name} type={w.type} iconKey={w.iconKey} size={22} />
+                          <span>{w.name}</span>
                         </button>
                       ))}
                   </div>

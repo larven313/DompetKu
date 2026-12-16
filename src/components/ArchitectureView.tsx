@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 
 const PACKAGE_STRUCTURE = `com.sakulokal.app/
-├── SakuLokalApp.kt
-├── MainActivity.kt
+├── DompetKuApp.kt
+├── MainActivity.kt              (TopAppBar rata kiri + ModalNavigationDrawer)
 ├── di/
 │   └── AppModules.kt
 ├── data/
 │   ├── local/
-│   │   ├── SakuLokalDatabase.kt      (14 Entity + SQLCipher + MIGRATION_1_2)
+│   │   ├── SakuLokalDatabase.kt (14 Entity + Room v4 + MIGRATION_3_4)
 │   │   ├── RoomConverters.kt
 │   │   ├── entity/
 │   │   │   ├── CoreEntities.kt
@@ -15,50 +15,45 @@ const PACKAGE_STRUCTURE = `com.sakulokal.app/
 │   │   └── dao/
 │   │       ├── CoreDaos.kt
 │   │       ├── TransactionDao.kt
-│   │       └── AutomationDao.kt
+│   │       ├── AutomationDao.kt
+│   │       └── AiSummaryCacheDao.kt
 │   ├── mapper/
 │   │   └── EntityMappers.kt
 │   └── repository/
 │       └── RoomFinanceRepository.kt  (withTransaction atomik)
 ├── domain/
 │   ├── model/
-│   │   ├── Enums.kt
+│   │   ├── Enums.kt             (DateFilterPreset.ALL_TIME, WalletBrandCatalog)
 │   │   └── Models.kt
 │   ├── formatter/
-│   │   └── IndonesianFormatters.kt   (Rp1.250.000 & dd MMM yyyy)
+│   │   ├── IndonesianFormatters.kt
+│   │   └── NominalColorFormatter.kt  (+ Hijau, - Merah, Transfer Netral)
 │   ├── calculator/
-│   │   ├── MiniCalculator.kt         (aritmatika Long)
-│   │   └── AccountingRules.kt        (netralitas transfer, split, rekonsiliasi)
-│   ├── repository/
-│   │   └── FinanceRepository.kt
-│   └── usecase/
-│       └── FinanceUseCases.kt
-├── service/
-│   └── FinanceNotificationListenerService.kt
+│   │   ├── MiniCalculator.kt
+│   │   └── AccountingRules.kt
+│   └── ai/
+│       ├── AiSummaryEngine.kt   (Gemini Flash + Fallback Lokal)
+│       └── DailyAiSummaryWorker.kt (WorkManager 00:00 + Cache)
 └── ui/
     ├── theme/Theme.kt
-    ├── onboarding/OnboardingScreen.kt
-    ├── home/
-    │   ├── HomeViewModel.kt
-    │   └── HomeScreen.kt
-    ├── transactions/
-    │   ├── QuickTransactionSheet.kt
-    │   └── TransactionsScreen.kt
+    ├── components/WalletBrandBadge.kt
+    ├── home/HomeScreen.kt
+    ├── analytics/ExpenseAnalyticsScreen.kt
+    ├── transactions/TransactionsScreen.kt
     ├── wallets/WalletsScreen.kt
-    └── plans/PlansAndSettingsScreens.kt`;
+    └── plans/DrawerSecondaryScreens.kt`;
 
 const ROOM_TABLES = [
   { name: 'app_preferences', cols: 'id (PK), primaryCurrency, cycleStartDay, appLockEnabled, pinHash, pinSalt, hideBalances, defaultWalletId', idx: 'Single row id=1' },
-  { name: 'wallets', cols: 'id (PK), name, type, balanceIdr (Long), initialBalanceIdr, creditLimitIdr, billingCycleDay, dueDay, isArchived', idx: 'type, (isArchived, sortOrder)' },
+  { name: 'wallets', cols: 'id (PK), name, type, iconKey, balanceIdr (Long), initialBalanceIdr, creditLimitIdr, billingCycleDay, dueDay, isArchived', idx: 'type, (isArchived, sortOrder)' },
   { name: 'categories', cols: 'id (PK), name, parentId (FK->categories), kind, budgetBucket, isDefault', idx: 'parentId, kind' },
-  { name: 'transactions', cols: 'id (PK), type, amountIdr (Long), interestOrFeeIdr, sourceWalletId (FK), destinationWalletId (FK), categoryId (FK), occurredAt, receiptCode, inputSource, isDraft, foreignCurrencyCode, linkedTransferGroupId, deletedAt', idx: 'occurredAt, sourceWalletId, destinationWalletId, (type, isDraft, deletedAt), receiptCode, linkedTransferGroupId, inputSource' },
+  { name: 'transactions', cols: 'id (PK), type, amountIdr (Long), interestOrFeeIdr, sourceWalletId (FK), destinationWalletId (FK), categoryId (FK), occurredAt, receiptCode, inputSource, isDraft, deletedAt', idx: 'occurredAt, sourceWalletId, destinationWalletId, (type, isDraft, deletedAt)' },
   { name: 'transaction_splits', cols: 'id (PK), transactionId (FK CASCADE), categoryId (FK RESTRICT), subCategoryId, amountIdr (Long), note', idx: 'transactionId, categoryId' },
   { name: 'product_catalog_items', cols: 'id (PK), barcode (UNIQUE), productName, lastPriceIdr, unitLabel, defaultCategoryId (FK), merchantHint', idx: 'UNIQUE(barcode), productName' },
-  { name: 'notification_rules', cols: 'id (PK), ruleName, packageName, mode (AUTO_RECORD/DRAFT_QUEUE), direction, amountRegex, merchantRegex, feeRegex, defaultWalletId, defaultCategoryId', idx: '(packageName, isEnabled)' },
-  { name: 'notification_logs', cols: 'id (PK), packageName, title, content, contentHash, parsedAmountIdr, matchedTransactionId (FK), status, receivedAt', idx: '(contentHash, receivedAt), (packageName, receivedAt)' },
-  { name: 'budgets & budget_allocation_templates', cols: 'categoryId, periodKey, limitIdr, rolloverEnabled, warningThresholdPercent | bucket, percentage (total=100%)', idx: 'UNIQUE(categoryId, periodKey), UNIQUE(bucket)' },
-  { name: 'recurring_bills & savings_goals', cols: 'title, frequency, nextDueAt, reminderDaysBefore | name, targetAmountIdr, currentAmountIdr, targetDateMillis', idx: '(nextDueAt, isActive), linkedWalletId' },
-  { name: 'debts & debt_payments', cols: 'direction, counterpartyName, principalIdr, remainingPrincipalIdr | debtId, transactionId, principalPaidIdr, interestOrFeePaidIdr', idx: '(direction, isSettled), debtId, transactionId' },
+  { name: 'notification_rules', cols: 'id (PK), ruleName, packageName, mode (AUTO_RECORD/DRAFT_QUEUE), direction, amountRegex, merchantRegex, defaultWalletId', idx: '(packageName, isEnabled)' },
+  { name: 'ai_summary_cache', cols: 'periodKey (PK), periodType, overview, mostWasteful, mostFrugal, keepDoing, mustChange, source, updatedAt', idx: 'periodType, updatedAt' },
+  { name: 'recurring_bills & savings_goals', cols: 'title, frequency, nextDueAt | name, targetAmountIdr, currentAmountIdr, targetDateMillis', idx: '(nextDueAt, isActive), linkedWalletId' },
+  { name: 'debts & debt_payments', cols: 'direction, counterpartyName, principalIdr, remainingPrincipalIdr | debtId, transactionId, principalPaidIdr', idx: '(direction, isSettled), debtId' },
 ];
 
 export const ArchitectureView: React.FC = () => {
@@ -68,9 +63,10 @@ export const ArchitectureView: React.FC = () => {
     <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h3 className="text-lg font-semibold text-slate-900">Arsitektur Proyek Android (Tahap 1)</h3>
+          <h3 className="text-lg font-semibold text-slate-900">Arsitektur Android DompetKu</h3>
           <p className="text-sm text-slate-500">
-            Seluruh kode sumber Kotlin, Room, Hilt, Compose, dan JUnit test tersedia di folder <span className="font-mono-num text-slate-700">app/</span>.
+            Kode sumber Kotlin, Compose, Room v4, WorkManager Summarize AI, dan unit test tersedia di folder{' '}
+            <span className="font-mono-num text-slate-700">app/</span>.
           </p>
         </div>
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
@@ -90,7 +86,7 @@ export const ArchitectureView: React.FC = () => {
               section === 'schema' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Skema 14 Tabel Room
+            Skema Tabel Room
           </button>
         </div>
       </div>

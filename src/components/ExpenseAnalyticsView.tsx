@@ -1,9 +1,26 @@
 import React, { useMemo, useState } from 'react';
-import { Category, Transaction } from '../types/finance';
-import { CategorySvgIcon } from './Icons';
-import { formatDateId, formatRupiah } from '../lib/accounting';
+import {
+  AiPeriodType,
+  AiSummaryRecord,
+  Category,
+  Transaction,
+} from '../types/finance';
+import { CategorySvgIcon, SparklesIcon } from './Icons';
+import {
+  BudgetSummary,
+  formatDateId,
+  formatRupiah,
+  fromDateInputValue,
+  toDateInputValue,
+} from '../lib/accounting';
+import {
+  answerLocalAiQuestion,
+  formatAiUpdatedLabel,
+  generateLocalAiSummary,
+  resolveAiPeriodWindow,
+} from '../lib/aiSummary';
 
-export type AnalyticsPeriod = 'CYCLE' | '7D' | '30D' | 'ALL';
+export type AnalyticsPeriod = 'TODAY' | 'WEEK' | 'MONTH' | 'CYCLE' | 'ALL' | 'CUSTOM';
 export type BarSeriesMode = 'BOTH' | 'EXPENSE' | 'INCOME';
 
 export interface CategoryExpenseSlice {
@@ -35,10 +52,12 @@ export interface ExpenseAnalyticsSummary {
 }
 
 const PERIOD_LABELS: Array<{ key: AnalyticsPeriod; label: string }> = [
-  { key: 'CYCLE', label: 'Siklus Ini' },
-  { key: '7D', label: '7 Hari' },
-  { key: '30D', label: '30 Hari' },
+  { key: 'TODAY', label: 'Hari Ini' },
+  { key: 'WEEK', label: 'Minggu Ini' },
+  { key: 'MONTH', label: 'Bulan Ini' },
+  { key: 'CYCLE', label: 'Siklus' },
   { key: 'ALL', label: 'Semua' },
+  { key: 'CUSTOM', label: 'Kustom' },
 ];
 
 const BAR_SERIES_LABELS: Array<{ key: BarSeriesMode; label: string }> = [
@@ -65,7 +84,9 @@ export function computeExpenseAnalytics(
   categories: Category[],
   cycleStartMillis: number,
   cycleEndMillis: number,
-  period: AnalyticsPeriod
+  period: AnalyticsPeriod,
+  customStartMs?: number,
+  customEndMs?: number
 ): ExpenseAnalyticsSummary {
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -73,16 +94,22 @@ export function computeExpenseAnalytics(
 
   let startMs = cycleStartMillis;
   let endMs = Math.min(cycleEndMillis, nowMs);
-  if (period === '7D') {
+  if (period === 'TODAY') {
+    startMs = todayStart;
+    endMs = nowMs;
+  } else if (period === 'WEEK') {
     startMs = todayStart - 6 * 86_400_000;
     endMs = nowMs;
-  } else if (period === '30D') {
-    startMs = todayStart - 29 * 86_400_000;
+  } else if (period === 'MONTH') {
+    startMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     endMs = nowMs;
   } else if (period === 'ALL') {
     const validDates = transactions.filter((t) => !t.deletedAt && !t.isDraft).map((t) => t.occurredAt);
     startMs = validDates.length > 0 ? Math.min(...validDates) : todayStart - 6 * 86_400_000;
     endMs = nowMs;
+  } else if (period === 'CUSTOM' && customStartMs != null && customEndMs != null) {
+    startMs = Math.min(customStartMs, customEndMs);
+    endMs = Math.max(customStartMs, customEndMs);
   }
 
   const catMap = new Map(categories.map((c) => [c.id, c]));
@@ -121,7 +148,7 @@ export function computeExpenseAnalytics(
           seenParents.add(parentId);
         }
       } else {
-        const parentId = tx.categoryId ?? null;
+        const parentId = tx.categoryId != null ? (catMap.get(tx.categoryId)?.parentId ?? tx.categoryId) : null;
         const prev = sliceTotals.get(parentId) ?? { amount: 0, count: 0 };
         sliceTotals.set(parentId, { amount: prev.amount + amt, count: prev.count + 1 });
       }
@@ -400,33 +427,61 @@ const SvgDonutChart: React.FC<{
 export const HomeExpenseChartPreviewCard: React.FC<{
   transactions: Transaction[];
   categories: Category[];
+  budgetSummary: BudgetSummary;
+  cachedMonthSummary?: AiSummaryRecord;
   cycleStartMillis: number;
   cycleEndMillis: number;
   hideBalances: boolean;
   onOpenAnalytics: () => void;
-}> = ({ transactions, categories, cycleStartMillis, cycleEndMillis, hideBalances, onOpenAnalytics }) => {
+}> = ({
+  transactions,
+  categories,
+  budgetSummary,
+  cachedMonthSummary,
+  cycleStartMillis,
+  cycleEndMillis,
+  hideBalances,
+  onOpenAnalytics,
+}) => {
   const analytics = useMemo(
-    () => computeExpenseAnalytics(transactions, categories, cycleStartMillis, cycleEndMillis, 'CYCLE'),
+    () => computeExpenseAnalytics(transactions, categories, cycleStartMillis, cycleEndMillis, 'MONTH'),
     [transactions, categories, cycleStartMillis, cycleEndMillis]
   );
 
+  const monthAi = useMemo(() => {
+    const window = resolveAiPeriodWindow('MONTH');
+    if (cachedMonthSummary && cachedMonthSummary.periodKey === window.periodKey) {
+      return cachedMonthSummary;
+    }
+    return generateLocalAiSummary(transactions, categories, budgetSummary, window);
+  }, [cachedMonthSummary, transactions, categories, budgetSummary]);
+
   return (
-    <button
-      type="button"
+    <section
       onClick={onOpenAnalytics}
-      className="w-full text-left bg-white border border-slate-200 hover:border-emerald-300 rounded-2xl p-5 space-y-4 transition-colors"
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpenAnalytics();
+        }
+      }}
+      className="w-full text-left bg-white border border-slate-200 hover:border-emerald-300 rounded-2xl p-5 space-y-4 cursor-pointer transition-colors"
     >
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">Grafik Keuangan Siklus</h2>
-          <p className="text-xs text-slate-500 mt-0.5">Klik untuk membuka halaman grafik lengkap</p>
+          <h2 className="text-base font-semibold text-slate-900">Grafik Pengeluaran &amp; Summarize AI</h2>
+          <p className="text-xs text-slate-500 mt-0.5">Ringkasan bulan ini · Analisis lokal perangkat</p>
         </div>
-        <span className="text-xs font-semibold text-emerald-700 whitespace-nowrap">Lihat Grafik →</span>
+        <span className="text-xs font-semibold text-emerald-700 whitespace-nowrap shrink-0">
+          Lihat Detail Grafik &amp; Analisis AI →
+        </span>
       </div>
 
       {analytics.categorySlices.length === 0 ? (
         <p className="text-sm text-slate-500">
-          Belum ada pengeluaran pada siklus ini. Ketuk untuk membuka halaman grafik pemasukan &amp; pengeluaran.
+          Belum ada pengeluaran pada bulan ini. Ketuk untuk membuka halaman grafik &amp; Summarize AI lengkap.
         </p>
       ) : (
         <div className="flex items-center gap-5">
@@ -467,27 +522,116 @@ export const HomeExpenseChartPreviewCard: React.FC<{
           </div>
         </div>
       )}
-    </button>
+
+      {/* Tampilan Ringkas Summarize AI (Overview 1-5 kalimat menyatu dengan kartu grafik) */}
+      <div className="pt-3.5 border-t border-slate-100 space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800">
+            <SparklesIcon />
+            <span>Summarize AI · Bulan Ini</span>
+          </span>
+          <span className="text-[11px] text-slate-500 font-mono-num">
+            {formatAiUpdatedLabel(monthAi.updatedAt)}
+          </span>
+        </div>
+        <p className="text-sm text-slate-700 leading-relaxed">
+          {hideBalances
+            ? 'Mode privasi aktif. Nonaktifkan mode privasi untuk membaca ringkasan nominal Summarize AI.'
+            : monthAi.overview}
+        </p>
+      </div>
+    </section>
   );
 };
 
 export const ExpenseAnalyticsView: React.FC<{
   transactions: Transaction[];
   categories: Category[];
+  budgetSummary: BudgetSummary;
+  aiSummaryCache: Record<string, AiSummaryRecord>;
+  onSaveAiSummary: (record: AiSummaryRecord) => void;
   cycleStartMillis: number;
   cycleEndMillis: number;
   hideBalances: boolean;
   onBack: () => void;
-}> = ({ transactions, categories, cycleStartMillis, cycleEndMillis, hideBalances, onBack }) => {
-  const [period, setPeriod] = useState<AnalyticsPeriod>('CYCLE');
+}> = ({
+  transactions,
+  categories,
+  budgetSummary,
+  aiSummaryCache,
+  onSaveAiSummary,
+  cycleStartMillis,
+  cycleEndMillis,
+  hideBalances,
+  onBack,
+}) => {
+  const [period, setPeriod] = useState<AnalyticsPeriod>('MONTH');
+  const [customStartDate, setCustomStartDate] = useState(() =>
+    toDateInputValue(Date.now() - 14 * 86_400_000)
+  );
+  const [customEndDate, setCustomEndDate] = useState(() => toDateInputValue(Date.now()));
   const [barSeriesMode, setBarSeriesMode] = useState<BarSeriesMode>('BOTH');
   const [selectedSliceIdx, setSelectedSliceIdx] = useState<number | null>(null);
   const [selectedDayIdx, setSelectedDayIdx] = useState<number | null>(null);
 
-  const analytics = useMemo(
-    () => computeExpenseAnalytics(transactions, categories, cycleStartMillis, cycleEndMillis, period),
-    [transactions, categories, cycleStartMillis, cycleEndMillis, period]
+  const [questionText, setQuestionText] = useState('');
+  const [qaHistory, setQaHistory] = useState<Array<{ q: string; a: string }>>([]);
+
+  const customStartMs = useMemo(
+    () => fromDateInputValue(customStartDate) - 12 * 3_600_000,
+    [customStartDate]
   );
+  const customEndMs = useMemo(
+    () => fromDateInputValue(customEndDate) + 12 * 3_600_000 - 1,
+    [customEndDate]
+  );
+
+  const analytics = useMemo(
+    () =>
+      computeExpenseAnalytics(
+        transactions,
+        categories,
+        cycleStartMillis,
+        cycleEndMillis,
+        period,
+        customStartMs,
+        customEndMs
+      ),
+    [transactions, categories, cycleStartMillis, cycleEndMillis, period, customStartMs, customEndMs]
+  );
+
+  const aiPeriodType: AiPeriodType =
+    period === 'TODAY'
+      ? 'TODAY'
+      : period === 'WEEK'
+      ? 'WEEK'
+      : period === 'CUSTOM'
+      ? 'CUSTOM'
+      : 'MONTH';
+
+  const aiWindow = useMemo(
+    () => resolveAiPeriodWindow(aiPeriodType, customStartMs, customEndMs),
+    [aiPeriodType, customStartMs, customEndMs]
+  );
+
+  const activeAiSummary = useMemo(() => {
+    const cached = aiSummaryCache[aiWindow.periodKey];
+    if (cached) return cached;
+    return generateLocalAiSummary(transactions, categories, budgetSummary, aiWindow);
+  }, [aiSummaryCache, aiWindow, transactions, categories, budgetSummary]);
+
+  const handleAnalyzeNow = () => {
+    const fresh = generateLocalAiSummary(transactions, categories, budgetSummary, aiWindow, Date.now());
+    onSaveAiSummary(fresh);
+  };
+
+  const handleAskAi = (promptOverride?: string) => {
+    const raw = (promptOverride ?? questionText).trim();
+    if (!raw) return;
+    const answer = answerLocalAiQuestion(raw, transactions, categories, budgetSummary, aiWindow);
+    setQaHistory((prev) => [{ q: raw, a: answer }, ...prev.slice(0, 4)]);
+    if (!promptOverride) setQuestionText('');
+  };
 
   const fmt = (amount: number, showPlus = false) =>
     hideBalances ? 'Rp••••••' : formatRupiah(amount, showPlus);
@@ -519,14 +663,14 @@ export const ExpenseAnalyticsView: React.FC<{
             ← Kembali
           </button>
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Grafik Keuangan</h1>
+            <h1 className="text-xl font-bold text-slate-900">Detail Grafik &amp; Summarize AI</h1>
             <p className="text-xs text-slate-500">
-              Proporsi pengeluaran &amp; perbandingan arus kas harian
+              Proporsi pengeluaran, arus kas harian, dan evaluasi keuangan otomatis
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 bg-slate-100 p-1 rounded-xl">
+        <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-xl">
           {PERIOD_LABELS.map((item) => (
             <button
               key={item.key}
@@ -536,7 +680,7 @@ export const ExpenseAnalyticsView: React.FC<{
                 setSelectedSliceIdx(null);
                 setSelectedDayIdx(null);
               }}
-              className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+              className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                 period === item.key ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -546,17 +690,40 @@ export const ExpenseAnalyticsView: React.FC<{
         </div>
       </div>
 
-      {/* KPI Ringkas Pemasukan (Hijau) & Pengeluaran (Merah) */}
+      {period === 'CUSTOM' && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-end gap-3">
+          <div className="flex-1 min-w-[140px]">
+            <label className="text-xs font-medium text-slate-600 block mb-1">Tanggal Mulai</label>
+            <input
+              type="date"
+              value={customStartDate}
+              onChange={(e) => setCustomStartDate(e.target.value)}
+              className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-medium"
+            />
+          </div>
+          <div className="flex-1 min-w-[140px]">
+            <label className="text-xs font-medium text-slate-600 block mb-1">Tanggal Akhir</label>
+            <input
+              type="date"
+              value={customEndDate}
+              onChange={(e) => setCustomEndDate(e.target.value)}
+              className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-medium"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* KPI Ringkas Pemasukan (+ Hijau) & Pengeluaran (- Merah) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4">
           <p className="text-xs font-semibold text-emerald-900">Total Pemasukan</p>
-          <p className="text-xl sm:text-2xl font-bold font-mono-num text-emerald-700 mt-1">
+          <p className="text-xl sm:text-2xl font-bold font-mono-num text-[#16A34A] mt-1">
             {fmt(analytics.totalIncomeIdr, true)}
           </p>
         </div>
         <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4">
           <p className="text-xs font-semibold text-rose-900">Total Pengeluaran</p>
-          <p className="text-xl sm:text-2xl font-bold font-mono-num text-rose-700 mt-1">
+          <p className="text-xl sm:text-2xl font-bold font-mono-num text-[#DC2626] mt-1">
             {fmt(-analytics.totalExpenseIdr)}
           </p>
         </div>
@@ -567,6 +734,130 @@ export const ExpenseAnalyticsView: React.FC<{
           </p>
         </div>
       </div>
+
+      {/* Panel Summarize AI Lengkap */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-emerald-800">
+              <SparklesIcon />
+              <h2 className="text-base font-bold text-slate-900">
+                Summarize AI · {aiWindow.label}
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5 font-mono-num">
+              {formatAiUpdatedLabel(activeAiSummary.updatedAt)} · Evaluasi agregat lokal (tanpa kirim data mentah ke cloud)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleAnalyzeNow}
+            className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+          >
+            Analisis Sekarang
+          </button>
+        </div>
+
+        <p className="text-sm text-slate-800 leading-relaxed bg-slate-50 rounded-xl px-4 py-3">
+          {hideBalances
+            ? 'Mode privasi sedang aktif. Matikan ikon mata untuk menampilkan angka evaluasi Summarize AI.'
+            : activeAiSummary.overview}
+        </p>
+
+        {/* 4 Poin Evaluasi Terstruktur dengan garis pemisah bersih tanpa kartu bersarang */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+          <div className="space-y-1">
+            <p className="text-xs font-bold uppercase tracking-wide text-[#DC2626]">
+              1. Paling Boros
+            </p>
+            <p className="text-sm text-slate-700 leading-relaxed">
+              {hideBalances ? 'Tersembunyi (Mode Privasi)' : activeAiSummary.mostWasteful}
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            <p className="text-xs font-bold uppercase tracking-wide text-[#16A34A]">
+              2. Paling Hemat
+            </p>
+            <p className="text-sm text-slate-700 leading-relaxed">
+              {hideBalances ? 'Tersembunyi (Mode Privasi)' : activeAiSummary.mostFrugal}
+            </p>
+          </div>
+
+          <div className="space-y-1 pt-2 md:pt-3 border-t border-slate-100">
+            <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">
+              3. Yang Harus Dipertahankan
+            </p>
+            <p className="text-sm text-slate-700 leading-relaxed">
+              {hideBalances ? 'Tersembunyi (Mode Privasi)' : activeAiSummary.keepDoing}
+            </p>
+          </div>
+
+          <div className="space-y-1 pt-2 md:pt-3 border-t border-slate-100">
+            <p className="text-xs font-bold uppercase tracking-wide text-amber-700">
+              4. Yang Harus Diubah
+            </p>
+            <p className="text-sm text-slate-700 leading-relaxed">
+              {hideBalances ? 'Tersembunyi (Mode Privasi)' : activeAiSummary.mustChange}
+            </p>
+          </div>
+        </div>
+
+        {/* Tanya Pendapat AI */}
+        <div className="pt-4 border-t border-slate-100 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-slate-700">Tanya Pendapat AI</p>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                'Apakah pengeluaran makan masih wajar?',
+                'Saran hemat sisa bulan ini',
+              ].map((sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  onClick={() => handleAskAi(sample)}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-slate-100 hover:bg-emerald-50 text-[11px] font-medium text-slate-700 hover:text-emerald-800 transition-colors"
+                >
+                  {sample}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAskAi();
+            }}
+            className="flex gap-2"
+          >
+            <input
+              type="text"
+              value={questionText}
+              onChange={(e) => setQuestionText(e.target.value)}
+              placeholder="Contoh: Apakah pengeluaran kopi minggu ini masih wajar?"
+              className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-emerald-700"
+            />
+            <button
+              type="submit"
+              className="min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0"
+            >
+              Tanya AI
+            </button>
+          </form>
+
+          {qaHistory.length > 0 && (
+            <div className="divide-y divide-slate-100 bg-slate-50 rounded-xl px-4">
+              {qaHistory.map((item, i) => (
+                <div key={i} className="py-3 space-y-1">
+                  <p className="text-xs font-semibold text-slate-600">Anda: {item.q}</p>
+                  <p className="text-sm text-slate-800 leading-relaxed">{item.a}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
 
       {!hasAnyData ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center">
@@ -621,7 +912,9 @@ export const ExpenseAnalyticsView: React.FC<{
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <p className="text-sm font-bold font-mono-num text-rose-700">{fmt(slice.amountIdr)}</p>
+                          <p className="text-sm font-bold font-mono-num text-[#DC2626]">
+                            {fmt(-slice.amountIdr)}
+                          </p>
                           <p className="text-xs font-mono-num text-slate-500">
                             {hideBalances ? '••%' : `${slice.percentage.toFixed(1)}%`}
                           </p>
@@ -672,14 +965,14 @@ export const ExpenseAnalyticsView: React.FC<{
 
               <div className="flex flex-wrap items-center gap-4 text-xs">
                 {showIncome && (
-                  <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
-                    <span className="h-2.5 w-2.5 rounded-xs bg-emerald-700" />
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#16A34A]">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-[#16A34A]" />
                     Pemasukan
                   </span>
                 )}
                 {showExpense && (
-                  <span className="inline-flex items-center gap-1.5 font-medium text-rose-700">
-                    <span className="h-2.5 w-2.5 rounded-xs bg-rose-700" />
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#DC2626]">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-[#DC2626]" />
                     Pengeluaran
                   </span>
                 )}
@@ -692,12 +985,12 @@ export const ExpenseAnalyticsView: React.FC<{
                   </span>
                   <div className="flex items-center gap-3 font-mono-num font-bold">
                     {showIncome && (
-                      <span className="text-emerald-700">
+                      <span className="text-[#16A34A]">
                         Masuk: {fmt(analytics.dailyPoints[selectedDayIdx].incomeIdr, true)}
                       </span>
                     )}
                     {showExpense && (
-                      <span className="text-rose-700">
+                      <span className="text-[#DC2626]">
                         Keluar: {fmt(-analytics.dailyPoints[selectedDayIdx].amountIdr)}
                       </span>
                     )}
@@ -744,7 +1037,7 @@ export const ExpenseAnalyticsView: React.FC<{
                           className={`flex-1 ${
                             barSeriesMode === 'BOTH' ? 'max-w-[10px]' : 'max-w-[18px]'
                           } rounded-t-sm transition-colors ${
-                            active ? 'bg-emerald-700 group-hover:bg-emerald-800' : 'bg-emerald-200'
+                            active ? 'bg-[#16A34A] group-hover:bg-emerald-800' : 'bg-emerald-200'
                           }`}
                         />
                       )}
@@ -754,7 +1047,7 @@ export const ExpenseAnalyticsView: React.FC<{
                           className={`flex-1 ${
                             barSeriesMode === 'BOTH' ? 'max-w-[10px]' : 'max-w-[18px]'
                           } rounded-t-sm transition-colors ${
-                            active ? 'bg-rose-700 group-hover:bg-rose-800' : 'bg-rose-200'
+                            active ? 'bg-[#DC2626] group-hover:bg-rose-800' : 'bg-rose-200'
                           }`}
                         />
                       )}
@@ -768,7 +1061,7 @@ export const ExpenseAnalyticsView: React.FC<{
                   <span>{analytics.dailyPoints[0].shortLabel}</span>
                   <span
                     className={`font-medium font-mono-num ${
-                      barSeriesMode === 'EXPENSE' ? 'text-rose-700' : 'text-emerald-700'
+                      barSeriesMode === 'EXPENSE' ? 'text-[#DC2626]' : 'text-[#16A34A]'
                     }`}
                   >
                     {barSeriesMode === 'INCOME'
@@ -792,15 +1085,15 @@ export const ExpenseAnalyticsView: React.FC<{
                       <div key={tx.id} className="py-2.5 flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-slate-900 truncate">
-                            {tx.merchantName || cat?.name || 'Pengeluaran'}
+                            {tx.note || tx.merchantName || cat?.name || 'Pengeluaran'}
                           </p>
                           <p className="text-xs text-slate-500">
                             {formatDateId(tx.occurredAt)}
                             {cat ? ` · ${cat.name}` : ''}
                           </p>
                         </div>
-                        <span className="text-sm font-bold font-mono-num text-rose-700 shrink-0">
-                          {fmt(amountIdr)}
+                        <span className="text-sm font-bold font-mono-num text-[#DC2626] shrink-0">
+                          {fmt(-amountIdr)}
                         </span>
                       </div>
                     );

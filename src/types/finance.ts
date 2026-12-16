@@ -22,7 +22,13 @@ export type RecurrenceFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY' | 'C
 
 export type CustomIntervalUnit = 'DAYS' | 'WEEKS' | 'MONTHS' | 'YEARS';
 
-export type DateFilterPreset = 'LAST_1_DAY' | 'LAST_1_WEEK' | 'LAST_1_MONTH' | 'CUSTOM';
+export type DateFilterPreset =
+  | 'LAST_1_DAY'
+  | 'LAST_1_WEEK'
+  | 'LAST_1_MONTH'
+  | 'CYCLE'
+  | 'ALL_TIME'
+  | 'CUSTOM';
 
 export interface AppPreferences {
   onboardingCompleted: boolean;
@@ -31,6 +37,8 @@ export interface AppPreferences {
   appLockEnabled: boolean;
   hideBalances: boolean;
   defaultWalletId: number | null;
+  aiAutoDailyEnabled?: boolean;
+  darkMode?: boolean;
 }
 
 export interface Wallet {
@@ -43,6 +51,7 @@ export interface Wallet {
   billingCycleDay?: number;
   dueDay?: number;
   accountLabel?: string;
+  iconKey?: string;
 }
 
 export interface Category {
@@ -132,3 +141,61 @@ export interface BudgetSettings {
   allocations: BudgetAllocation[];
 }
 
+export interface SavingsGoalItem {
+  id: number;
+  name: string;
+  targetAmountIdr: number;
+  currentAmountIdr: number;
+  linkedWalletId?: number;
+  targetDateMillis?: number;
+  note?: string;
+}
+
+export interface DebtItem {
+  id: number;
+  direction: 'DEBT' | 'RECEIVABLE';
+  counterpartyName: string;
+  principalIdr: number;
+  remainingPrincipalIdr: number;
+  dueDateMillis?: number;
+  note: string;
+  isSettled: boolean;
+  createdAt: number;
+}
+
+export interface ProductCatalogItem {
+  id: number;
+  barcode: string;
+  productName: string;
+  lastPriceIdr: number;
+  unitLabel: string;
+  defaultCategoryId?: number;
+  merchantHint?: string;
+}
+
+export interface NotificationRuleItem {
+  id: number;
+  ruleName: string;
+  packageName: string;
+  mode: 'AUTO_RECORD' | 'DRAFT_QUEUE';
+  direction: 'EXPENSE' | 'INCOME' | 'TRANSFER';
+  amountRegex: string;
+  merchantRegex: string;
+  defaultWalletId: number;
+  defaultCategoryId?: number;
+  isEnabled: boolean;
+}
+
+export type AiPeriodType = 'TODAY' | 'WEEK' | 'MONTH' | 'CUSTOM';
+
+export interface AiSummaryRecord {
+  periodKey: string;
+  periodType: AiPeriodType;
+  overview: string;
+  mostWasteful: string;
+  mostFrugal: string;
+  keepDoing: string;
+  mustChange: string;
+  source: 'LOCAL';
+  updatedAt: number;
+}

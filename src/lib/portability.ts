@@ -41,6 +41,14 @@ function typeToIndonesian(type: TransactionType): string {
       return 'Transfer';
     case 'ADJUSTMENT':
       return 'Penyesuaian';
+    case 'DEBT_BORROW':
+      return 'Pinjam Utang';
+    case 'DEBT_REPAY':
+      return 'Bayar Utang';
+    case 'RECEIVABLE_LEND':
+      return 'Beri Piutang';
+    case 'RECEIVABLE_COLLECT':
+      return 'Terima Piutang';
     default:
       return type;
   }
@@ -100,21 +108,21 @@ export function exportTransactionsCsv(
     ...rows.map((r) => r.map((c) => escapeCsvCell(String(c))).join(',')),
   ];
   const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  downloadBlob(blob, 'sakulokal_transaksi.csv');
+  downloadBlob(blob, 'dompetku_transaksi.csv');
 }
 
 export function exportTemplateCsv() {
   const sampleRows = [
-    ['2026-12-01', 'Pemasukan', '8500000', '0', 'Bank BSI', '', 'Gaji', 'Gaji Pokok', 'Gaji Desember', 'Contoh pemasukan', ''],
-    ['2026-12-03', 'Pengeluaran', '450000', '0', 'OVO', '', 'Tagihan & Utilitas', 'Listrik', 'Token Listrik PLN', 'Contoh pengeluaran', ''],
-    ['2026-12-04', 'Transfer', '500000', '2500', 'Bank BSI', 'GoPay', '', '', 'Top Up GoPay', 'Contoh transfer antardompet', ''],
+    ['2026-12-01', 'Pemasukan', '8500000', '0', 'Bank BSI', '', 'Gaji', 'Gaji Pokok', '', 'Gaji Desember', ''],
+    ['2026-12-03', 'Pengeluaran', '450000', '0', 'OVO', '', 'Tagihan & Utilitas', 'Listrik', '', 'Token Listrik PLN', ''],
+    ['2026-12-04', 'Transfer', '500000', '2500', 'Bank BSI', 'GoPay', '', '', 'Top Up GoPay', 'Transfer antardompet', ''],
   ];
   const lines = [
     HEADERS.map(escapeCsvCell).join(','),
     ...sampleRows.map((r) => r.map((c) => escapeCsvCell(c)).join(',')),
   ];
   const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  downloadBlob(blob, 'template_import_sakulokal.csv');
+  downloadBlob(blob, 'template_import_dompetku.csv');
 }
 
 export function exportTransactionsXlsx(
@@ -125,8 +133,8 @@ export function exportTransactionsXlsx(
   const rows = buildExportRows(transactions, wallets, categories);
   const worksheet = XLSX.utils.aoa_to_sheet([HEADERS, ...rows]);
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Transaksi SakuLokal');
-  XLSX.writeFile(workbook, 'sakulokal_transaksi.xlsx');
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Transaksi DompetKu');
+  XLSX.writeFile(workbook, 'dompetku_transaksi.xlsx');
 }
 
 export function exportTransactionsPdf(
@@ -144,7 +152,7 @@ export function exportTransactionsPdf(
   doc.rect(0, 0, pageWidth, 80, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(18);
-  doc.text('Laporan Keuangan SakuLokal', margin, 36);
+  doc.text('Laporan Keuangan DompetKu', margin, 36);
   doc.setFontSize(10);
   doc.setTextColor(167, 243, 208);
   doc.text(`Dicetak offline pada ${formatDateId(Date.now())}`, margin, 56);
@@ -157,10 +165,10 @@ export function exportTransactionsPdf(
   doc.setFontSize(10);
   doc.text(`Kekayaan Bersih : ${formatRupiah(summary.netWorth)}`, margin, y);
   y += 14;
-  doc.setTextColor(4, 120, 87);
+  doc.setTextColor(22, 163, 74);
   doc.text(`Pemasukan Siklus: ${formatRupiah(summary.totalIncome, true)}`, margin, y);
   y += 14;
-  doc.setTextColor(190, 18, 60);
+  doc.setTextColor(220, 38, 38);
   doc.text(`Pengeluaran Siklus: ${formatRupiah(-summary.totalExpense)}`, margin, y);
   y += 14;
   doc.setDrawColor(203, 213, 225);
@@ -184,18 +192,21 @@ export function exportTransactionsPdf(
     }
     const dateStr = toDateInputValue(tx.occurredAt);
     const typeLabel = typeToIndonesian(tx.type);
-    const title = (tx.merchantName || (tx.categoryId ? catMap.get(tx.categoryId) : '') || typeLabel).slice(0, 26);
+    const title = (tx.note || tx.merchantName || (tx.categoryId ? catMap.get(tx.categoryId) : '') || typeLabel).slice(0, 26);
     const catOrWallet = ((tx.categoryId ? catMap.get(tx.categoryId) : walletMap.get(tx.sourceWalletId)) ?? '').slice(0, 16);
 
     doc.setTextColor(30, 41, 59);
     doc.text(`${dateStr}  |  ${typeLabel}  |  ${title}  |  ${catOrWallet}`, margin, y);
 
-    const signed = tx.type === 'EXPENSE' || tx.type === 'DEBT_REPAY' ? -(tx.amountIdr + tx.interestOrFeeIdr) : tx.amountIdr;
-    if (tx.type === 'INCOME') doc.setTextColor(4, 120, 87);
-    else if (tx.type === 'EXPENSE' || tx.type === 'DEBT_REPAY') doc.setTextColor(190, 18, 60);
-    else doc.setTextColor(30, 41, 59);
+    const isPositive = tx.type === 'INCOME' || tx.type === 'DEBT_BORROW' || tx.type === 'RECEIVABLE_COLLECT' || (tx.type === 'ADJUSTMENT' && tx.amountIdr > 0);
+    const isNegative = tx.type === 'EXPENSE' || tx.type === 'DEBT_REPAY' || tx.type === 'RECEIVABLE_LEND' || (tx.type === 'ADJUSTMENT' && tx.amountIdr < 0);
+    const signed = isNegative ? -(Math.abs(tx.amountIdr) + tx.interestOrFeeIdr) : tx.amountIdr;
 
-    const amtStr = formatRupiah(signed, tx.type === 'INCOME');
+    if (isPositive) doc.setTextColor(22, 163, 74);
+    else if (isNegative) doc.setTextColor(220, 38, 38);
+    else doc.setTextColor(71, 85, 105);
+
+    const amtStr = formatRupiah(signed, isPositive);
     doc.text(amtStr, pageWidth - margin, y, { align: 'right' });
 
     y += 6;
@@ -203,7 +214,105 @@ export function exportTransactionsPdf(
     y += 13;
   }
 
-  doc.save('sakulokal_laporan.pdf');
+  doc.save('dompetku_laporan.pdf');
+}
+
+// --- Backup & Restore Terenkripsi AES-256-GCM (.dkbackup) via Web Crypto API ---
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function fromBase64(str: string): Uint8Array {
+  const binary = atob(str);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+async function deriveAesKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: salt.buffer as ArrayBuffer,
+      iterations: 120_000,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export async function exportEncryptedBackup(payload: unknown, passphrase: string) {
+  if (!passphrase || passphrase.length < 4) {
+    throw new Error('Masukkan sandi enkripsi minimal 4 karakter');
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveAesKey(passphrase, salt);
+  const encoded = new TextEncoder().encode(JSON.stringify(payload));
+  const cipherBuffer = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+
+  const envelope = {
+    app: 'DompetKu',
+    version: 4,
+    cipher: 'AES-256-GCM',
+    createdAt: Date.now(),
+    salt: toBase64(salt),
+    iv: toBase64(iv),
+    ciphertext: toBase64(new Uint8Array(cipherBuffer)),
+  };
+
+  const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
+  const stamp = toDateInputValue(Date.now());
+  downloadBlob(blob, `dompetku_backup_${stamp}.dkbackup`);
+}
+
+export async function importEncryptedBackup<T>(file: File, passphrase: string): Promise<T> {
+  if (!passphrase) {
+    throw new Error('Sandi dekripsi wajib diisi');
+  }
+  const text = await file.text();
+  let parsed: { app?: string; cipher?: string; salt?: string; iv?: string; ciphertext?: string };
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Format file arsip .dkbackup tidak valid');
+  }
+  if (!parsed.salt || !parsed.iv || !parsed.ciphertext) {
+    throw new Error('File tidak memiliki header enkripsi AES-256-GCM DompetKu');
+  }
+
+  const salt = fromBase64(parsed.salt);
+  const iv = fromBase64(parsed.iv);
+  const ciphertext = fromBase64(parsed.ciphertext);
+  const key = await deriveAesKey(passphrase, salt);
+
+  try {
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv.buffer as ArrayBuffer },
+      key,
+      ciphertext.buffer as ArrayBuffer
+    );
+    return JSON.parse(new TextDecoder().decode(plainBuf)) as T;
+  } catch {
+    throw new Error('Sandi salah atau file arsip rusak');
+  }
 }
 
 function parseRupiahWithSign(raw: string): { amount: number; negative: boolean } {
@@ -346,8 +455,8 @@ function mapMatrixToEntries(matrix: Array<Array<unknown>>): ImportedEntry[] {
       destinationWalletName: destName || undefined,
       categoryName: cat || undefined,
       subCategoryName: sub || undefined,
-      merchantName: title || cat || 'Transaksi Impor',
-      note: noteCol >= 0 ? String(row[noteCol] ?? '').trim() : '',
+      merchantName: txType === 'TRANSFER' ? title || 'Transfer' : '',
+      note: noteCol >= 0 ? String(row[noteCol] ?? '').trim() || title : title,
       receiptCode: receiptCol >= 0 ? String(row[receiptCol] ?? '').trim() || undefined : undefined,
     });
   }
@@ -405,8 +514,8 @@ function parsePdfTextStrings(rawBytes: Uint8Array): ImportedEntry[] {
       feeIdr: 0,
       sourceWalletName: 'Dompet Impor',
       categoryName: type === 'INCOME' ? 'Gaji' : 'Lainnya',
-      merchantName: title || 'Transaksi PDF',
-      note: 'Diimpor dari PDF',
+      merchantName: type === 'TRANSFER' ? title || 'Transfer PDF' : '',
+      note: title || 'Diimpor dari PDF',
     });
   }
   return results;

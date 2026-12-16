@@ -107,19 +107,19 @@ export const HomeBudgetPreviewCard: React.FC<HomeBudgetPreviewCardProps> = ({
       </div>
 
       {topItems.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
           {topItems.map((item) => {
             const pct = Math.min(100, Math.round(item.progressRatio * 100));
             const barColor =
               item.status === 'MELEBIHI'
-                ? 'bg-rose-600'
+                ? 'bg-[#DC2626]'
                 : item.status === 'HAMPIR_HABIS'
                 ? 'bg-amber-500'
-                : 'bg-emerald-600';
+                : 'bg-[#16A34A]';
             return (
               <div
                 key={item.allocation.id}
-                className="rounded-xl bg-slate-50 border border-slate-100 px-3 py-2 space-y-1"
+                className="space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-1.5">
                   <span className="text-xs font-semibold text-slate-800 truncate">
@@ -129,7 +129,7 @@ export const HomeBudgetPreviewCard: React.FC<HomeBudgetPreviewCardProps> = ({
                     {item.allocation.percentage}%
                   </span>
                 </div>
-                <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                   <div
                     className={`h-full rounded-full ${barColor}`}
                     style={{ width: `${pct}%` }}
@@ -265,14 +265,14 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
           </div>
           <div className="bg-rose-50 rounded-xl px-3.5 py-2.5">
             <p className="text-xs font-medium text-rose-900">Pengeluaran Periode Ini</p>
-            <p className="text-base font-bold font-mono-num text-rose-700 mt-0.5">
-              {mask(budgetSummary.totalExpenseUsedIdr)}
+            <p className="text-base font-bold font-mono-num text-[#DC2626] mt-0.5">
+              {hideBalances ? '-Rp••••••' : formatRupiah(-budgetSummary.totalExpenseUsedIdr)}
             </p>
           </div>
           <div className="col-span-2 sm:col-span-1 bg-emerald-50 rounded-xl px-3.5 py-2.5">
             <p className="text-xs font-medium text-emerald-900">Tabungan &amp; Investasi</p>
-            <p className="text-base font-bold font-mono-num text-emerald-700 mt-0.5">
-              {mask(budgetSummary.totalSavedAndInvestedIdr)}
+            <p className="text-base font-bold font-mono-num text-[#16A34A] mt-0.5">
+              {hideBalances ? '+Rp••••••' : formatRupiah(budgetSummary.totalSavedAndInvestedIdr, budgetSummary.totalSavedAndInvestedIdr > 0)}
             </p>
           </div>
         </div>

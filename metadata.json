@@ -1,6 +1,6 @@
 {
-  "name": "SakuLokal",
-  "description": "Aplikasi pencatat dan pengelola keuangan pribadi 100% offline-first dengan Android Kotlin, Jetpack Compose, dan Room.",
+  "name": "DompetKu",
+  "description": "Aplikasi pencatat dan pengelola keuangan pribadi 100% offline-first tanpa login dan tanpa sinkronisasi cloud.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }
