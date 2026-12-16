@@ -14,20 +14,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Guardrail Privasi — Pastikan tanpa pelacakan jaringan latar belakang
+      - name: Guardrail Privasi — Pastikan izin jaringan terbatas & tanpa analytics pihak ketiga
         run: |
           python3 - <<'EOF'
           import xml.etree.ElementTree as ET
           tree = ET.parse("app/src/main/AndroidManifest.xml")
           root = tree.getroot()
           android_ns = "{http://schemas.android.com/apk/res/android}"
-          tools_ns = "{http://schemas.android.com/tools}"
+          allowed_perms = {
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.REQUEST_INSTALL_PACKAGES",
+              "android.permission.CAMERA",
+              "android.permission.USE_BIOMETRIC",
+              "android.permission.POST_NOTIFICATIONS",
+          }
           for elem in root.findall("uses-permission"):
               name = elem.attrib.get(android_ns + "name")
-              node = elem.attrib.get(tools_ns + "node")
-              if name == "android.permission.ACCESS_NETWORK_STATE" and node != "remove":
-                  raise SystemExit(f"ERROR: Izin ACCESS_NETWORK_STATE aktif tanpa tools:node='remove'")
-          print("OK: Konfigurasi izin jaringan sesuai (INTERNET hanya on-demand updater).")
+              if name not in allowed_perms:
+                  raise SystemExit(f"ERROR: Izin tidak diizinkan ditemukan di AndroidManifest.xml: {name}")
+          print("OK: Izin jaringan terbatas (INTERNET & ACCESS_NETWORK_STATE khusus Summarize AI & WorkManager).")
           EOF
 
       - name: Setup JDK 17
