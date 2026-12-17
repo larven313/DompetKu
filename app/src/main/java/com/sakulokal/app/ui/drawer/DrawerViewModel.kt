@@ -152,6 +152,16 @@ class DrawerViewModel @Inject constructor(
         }
     }
 
+    fun deleteSavingsGoals(goalIds: List<Long>) {
+        if (goalIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.deleteSavingsGoals(goalIds)
+            if (count > 0) {
+                statusMessage.value = "$count target tabungan dihapus"
+            }
+        }
+    }
+
     // Buku Utang & Piutang
     fun createDebt(
         direction: DebtDirection,
@@ -187,6 +197,16 @@ class DrawerViewModel @Inject constructor(
         }
     }
 
+    fun deleteDebts(debtIds: List<Long>) {
+        if (debtIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.deleteDebts(debtIds)
+            if (count > 0) {
+                statusMessage.value = "$count catatan utang/piutang dihapus"
+            }
+        }
+    }
+
     // Katalog Barcode Produk
     fun saveProductCatalogItem(item: ProductCatalogItem) {
         viewModelScope.launch {
@@ -202,6 +222,16 @@ class DrawerViewModel @Inject constructor(
         }
     }
 
+    fun deleteProductCatalogItems(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.deleteProductCatalogItems(ids)
+            if (count > 0) {
+                statusMessage.value = "$count produk dihapus dari katalog"
+            }
+        }
+    }
+
     // Parser Notifikasi
     fun saveNotificationRule(rule: NotificationRuleItem) {
         viewModelScope.launch {
@@ -214,6 +244,16 @@ class DrawerViewModel @Inject constructor(
         viewModelScope.launch {
             repository.deleteNotificationRule(ruleId)
             statusMessage.value = "Aturan notifikasi dihapus"
+        }
+    }
+
+    fun deleteNotificationRules(ruleIds: List<Long>) {
+        if (ruleIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.deleteNotificationRules(ruleIds)
+            if (count > 0) {
+                statusMessage.value = "$count aturan notifikasi dihapus"
+            }
         }
     }
 

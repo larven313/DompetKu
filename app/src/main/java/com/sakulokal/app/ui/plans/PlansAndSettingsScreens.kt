@@ -2,9 +2,13 @@ package com.sakulokal.app.ui.plans
 
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -36,6 +41,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,6 +69,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,6 +102,8 @@ import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.repository.FinanceRepository
+import com.sakulokal.app.ui.components.BulkDeleteConfirmDialog
+import com.sakulokal.app.ui.components.BulkSelectionActionBar
 import com.sakulokal.app.ui.components.CategoryManagementCard
 import com.sakulokal.app.ui.theme.nominalColorForPolarity
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -472,6 +484,7 @@ class SettingsViewModel @Inject constructor(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PlansOverviewScreen(
     recurringRules: List<RecurringRule>,
@@ -490,13 +503,37 @@ fun PlansOverviewScreen(
     onRunDueNow: () -> Unit,
     onOpenNewTransaction: () -> Unit,
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteRules: (List<Long>) -> Unit = { ids -> ids.forEach(onDeleteRule) }
 ) {
     val walletMap = remember(wallets) { wallets.associateBy { it.id } }
+    val haptic = LocalHapticFeedback.current
     var selectedSubTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
     var showAddAllocationDialog by remember { mutableStateOf(false) }
     var editingAllocation by remember { mutableStateOf<BudgetAllocation?>(null) }
     var showBasisDialog by remember { mutableStateOf(false) }
+
+    var selectedBudgetIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteBudgetsConfirm by remember { mutableStateOf(false) }
+    var selectedRuleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteRulesConfirm by remember { mutableStateOf(false) }
+
+    val visibleBudgetIds = remember(budgetSummary.items) {
+        budgetSummary.items.map { it.allocation.id }.toSet()
+    }
+    val activeSelectedBudgetIds = selectedBudgetIds.intersect(visibleBudgetIds)
+    val isBudgetSelectionMode = selectedSubTab == 0 && activeSelectedBudgetIds.isNotEmpty()
+
+    val visibleRuleIds = remember(recurringRules) {
+        recurringRules.map { it.id }.toSet()
+    }
+    val activeSelectedRuleIds = selectedRuleIds.intersect(visibleRuleIds)
+    val isRuleSelectionMode = selectedSubTab == 1 && activeSelectedRuleIds.isNotEmpty()
+
+    BackHandler(enabled = isBudgetSelectionMode || isRuleSelectionMode) {
+        if (selectedSubTab == 0) selectedBudgetIds = emptySet()
+        else selectedRuleIds = emptySet()
+    }
 
     val salaryCategoryId = remember(categories, budgetSettings.salaryCategoryId) {
         BudgetCalculator.resolveSalaryCategoryId(categories, budgetSettings.salaryCategoryId)
@@ -529,25 +566,40 @@ fun PlansOverviewScreen(
         }
 
         if (selectedSubTab == 0) {
-            item {
-                BudgetSummaryHeaderCard(
-                    budgetSummary = budgetSummary,
-                    hideBalances = hideBalances,
-                    onRecordSalary = { onRecordSalary(salaryCategoryId) },
-                    onOpenBasisSettings = { showBasisDialog = true },
-                    onResetManualNow = onResetBudgetNow
-                )
-            }
+            if (isBudgetSelectionMode) {
+                item(key = "budget_selection_bar") {
+                    BulkSelectionActionBar(
+                        selectedCount = activeSelectedBudgetIds.size,
+                        totalCount = visibleBudgetIds.size,
+                        onClearSelection = { selectedBudgetIds = emptySet() },
+                        onToggleSelectAll = {
+                            val allSelected = activeSelectedBudgetIds.size == visibleBudgetIds.size
+                            selectedBudgetIds = if (allSelected) emptySet() else visibleBudgetIds
+                        },
+                        onDeleteSelected = { showBulkDeleteBudgetsConfirm = true }
+                    )
+                }
+            } else {
+                item {
+                    BudgetSummaryHeaderCard(
+                        budgetSummary = budgetSummary,
+                        hideBalances = hideBalances,
+                        onRecordSalary = { onRecordSalary(salaryCategoryId) },
+                        onOpenBasisSettings = { showBasisDialog = true },
+                        onResetManualNow = onResetBudgetNow
+                    )
+                }
 
-            item {
-                BudgetDistributionCard(
-                    budgetSummary = budgetSummary,
-                    hideBalances = hideBalances,
-                    onAddAllocation = {
-                        editingAllocation = null
-                        showAddAllocationDialog = true
-                    }
-                )
+                item {
+                    BudgetDistributionCard(
+                        budgetSummary = budgetSummary,
+                        hideBalances = hideBalances,
+                        onAddAllocation = {
+                            editingAllocation = null
+                            showAddAllocationDialog = true
+                        }
+                    )
+                }
             }
 
             if (budgetSummary.items.isEmpty()) {
@@ -568,6 +620,15 @@ fun PlansOverviewScreen(
                 }
             } else {
                 items(budgetSummary.items, key = { "budget_${it.allocation.id}" }) { item ->
+                    val allocId = item.allocation.id
+                    val isSelected = allocId in activeSelectedBudgetIds
+                    val toggleBudget = {
+                        selectedBudgetIds = if (allocId in selectedBudgetIds) {
+                            selectedBudgetIds - allocId
+                        } else {
+                            selectedBudgetIds + allocId
+                        }
+                    }
                     BudgetAllocationCard(
                         item = item,
                         categories = categories,
@@ -580,56 +641,75 @@ fun PlansOverviewScreen(
                         onDelete = {
                             onSaveBudgetSettings(
                                 budgetSettings.copy(
-                                    allocations = budgetSettings.allocations.filterNot { it.id == item.allocation.id }
+                                    allocations = budgetSettings.allocations.filterNot { it.id == allocId }
                                 )
                             )
                         },
-                        onQuickTransfer = onRecordGoalTransfer
+                        onQuickTransfer = onRecordGoalTransfer,
+                        isSelectionMode = isBudgetSelectionMode,
+                        isSelected = isSelected,
+                        onLongPress = toggleBudget,
+                        onToggleSelect = toggleBudget
                     )
                 }
             }
         } else {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (isRuleSelectionMode) {
+                item(key = "plans_rule_selection_bar") {
+                    BulkSelectionActionBar(
+                        selectedCount = activeSelectedRuleIds.size,
+                        totalCount = visibleRuleIds.size,
+                        onClearSelection = { selectedRuleIds = emptySet() },
+                        onToggleSelectAll = {
+                            val allSelected = activeSelectedRuleIds.size == visibleRuleIds.size
+                            selectedRuleIds = if (allSelected) emptySet() else visibleRuleIds
+                        },
+                        onDeleteSelected = { showBulkDeleteRulesConfirm = true }
+                    )
+                }
+            } else {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Repeat,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Text("Jadwal Transaksi Berulang", style = MaterialTheme.typography.titleLarge)
-                        }
-                        Text(
-                            text = "Gaji bulanan, tagihan listrik, sewa rumah, atau langganan otomatis dicatat sesuai jadwal tanpa perlu input ulang.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = onOpenNewTransaction,
-                                modifier = Modifier.weight(1f)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Buat Jadwal")
+                                Icon(
+                                    imageVector = Icons.Default.Repeat,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text("Jadwal Transaksi Berulang", style = MaterialTheme.typography.titleLarge)
                             }
-                            OutlinedButton(
-                                onClick = onRunDueNow,
-                                modifier = Modifier.weight(1f)
+                            Text(
+                                text = "Gaji bulanan, tagihan listrik, sewa rumah, atau langganan otomatis dicatat sesuai jadwal tanpa perlu input ulang.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Cek Jatuh Tempo")
+                                Button(
+                                    onClick = onOpenNewTransaction,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Buat Jadwal")
+                                }
+                                OutlinedButton(
+                                    onClick = onRunDueNow,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Cek Jatuh Tempo")
+                                }
                             }
                         }
                     }
@@ -654,7 +734,42 @@ fun PlansOverviewScreen(
                 }
             } else {
                 items(recurringRules, key = { it.id }) { rule ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    val isSelected = rule.id in activeSelectedRuleIds
+                    val toggleRule = {
+                        selectedRuleIds = if (rule.id in selectedRuleIds) {
+                            selectedRuleIds - rule.id
+                        } else {
+                            selectedRuleIds + rule.id
+                        }
+                    }
+                    Card(
+                        colors = if (isSelected) {
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                            )
+                        } else {
+                            CardDefaults.cardColors()
+                        },
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    if (isRuleSelectionMode) {
+                                        toggleRule()
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    toggleRule()
+                                }
+                            )
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -708,16 +823,23 @@ fun PlansOverviewScreen(
                                     color = nominalColorForPolarity(formattedRuleAmount.polarity)
                                 )
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Switch(
-                                    checked = rule.isActive,
-                                    onCheckedChange = { active -> onToggleRuleActive(rule.id, active) }
+                            if (isRuleSelectionMode) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = null
                                 )
-                                IconButton(onClick = { onDeleteRule(rule.id) }) {
-                                    Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
-                                        contentDescription = "Hapus jadwal berulang"
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Switch(
+                                        checked = rule.isActive,
+                                        onCheckedChange = { active -> onToggleRuleActive(rule.id, active) }
                                     )
+                                    IconButton(onClick = { onDeleteRule(rule.id) }) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Hapus jadwal berulang"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -773,6 +895,38 @@ fun PlansOverviewScreen(
             onSave = { updated ->
                 onSaveBudgetSettings(updated)
                 showBasisDialog = false
+            }
+        )
+    }
+
+    if (showBulkDeleteBudgetsConfirm && activeSelectedBudgetIds.isNotEmpty()) {
+        val count = activeSelectedBudgetIds.size
+        BulkDeleteConfirmDialog(
+            title = "Hapus $count Pos Anggaran?",
+            message = "Pos anggaran yang dipilih akan dihapus dari pembagian gaji Anda. Catatan transaksi lama tetap aman.",
+            onDismiss = { showBulkDeleteBudgetsConfirm = false },
+            onConfirm = {
+                onSaveBudgetSettings(
+                    budgetSettings.copy(
+                        allocations = budgetSettings.allocations.filterNot { it.id in activeSelectedBudgetIds }
+                    )
+                )
+                selectedBudgetIds = emptySet()
+                showBulkDeleteBudgetsConfirm = false
+            }
+        )
+    }
+
+    if (showBulkDeleteRulesConfirm && activeSelectedRuleIds.isNotEmpty()) {
+        val count = activeSelectedRuleIds.size
+        BulkDeleteConfirmDialog(
+            title = "Hapus $count Jadwal Berulang?",
+            message = "Jadwal transaksi berulang yang dipilih akan dihapus. Transaksi yang sudah tercatat sebelumnya tidak ikut terhapus.",
+            onDismiss = { showBulkDeleteRulesConfirm = false },
+            onConfirm = {
+                onDeleteRules(activeSelectedRuleIds.toList())
+                selectedRuleIds = emptySet()
+                showBulkDeleteRulesConfirm = false
             }
         )
     }

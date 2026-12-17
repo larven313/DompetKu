@@ -7,6 +7,13 @@ import {
   RepeatIcon,
   SparklesIcon,
 } from './Icons';
+import {
+  BulkDeleteConfirmModal,
+  BulkSelectionBar,
+  SelectableContainer,
+  SelectionCheckIndicator,
+  useMultiSelect,
+} from './BulkSelectionBar';
 import { RupiahInput } from './RupiahInput';
 import { WalletBrandBadge } from './WalletBrandBadge';
 import { formatDateId, formatRupiah, fromDateInputValue, toDateInputValue } from '../lib/accounting';
@@ -155,11 +162,13 @@ export const RecurringAndGoalsSection: React.FC<{
   hideBalances: boolean;
   onToggleRule: (ruleId: number, active: boolean) => void;
   onDeleteRule: (ruleId: number) => void;
+  onDeleteRules?: (ruleIds: number[]) => void;
   onRunDueRecurring: () => void;
   onOpenNewRecurringTx: () => void;
   onAddGoal: (goal: Omit<SavingsGoalItem, 'id'>) => void;
   onContributeGoal: (goalId: number, amountIdr: number, sourceWalletId: number) => void;
   onDeleteGoal: (goalId: number) => void;
+  onDeleteGoals?: (goalIds: number[]) => void;
 }> = ({
   recurringRules,
   savingsGoals,
@@ -167,11 +176,13 @@ export const RecurringAndGoalsSection: React.FC<{
   hideBalances,
   onToggleRule,
   onDeleteRule,
+  onDeleteRules,
   onRunDueRecurring,
   onOpenNewRecurringTx,
   onAddGoal,
   onContributeGoal,
   onDeleteGoal,
+  onDeleteGoals,
 }) => {
   const [showGoalForm, setShowGoalForm] = useState(false);
   const [goalName, setGoalName] = useState('');
@@ -183,6 +194,14 @@ export const RecurringAndGoalsSection: React.FC<{
   const [contributeAmount, setContributeAmount] = useState('');
   const [contributeWalletId, setContributeWalletId] = useState(wallets[0]?.id ?? 1);
 
+  const visibleGoalIds = useMemo(() => savingsGoals.map((g) => g.id), [savingsGoals]);
+  const goalSelection = useMultiSelect(visibleGoalIds);
+  const [confirmDeleteGoals, setConfirmDeleteGoals] = useState(false);
+
+  const visibleRuleIds = useMemo(() => recurringRules.map((r) => r.id), [recurringRules]);
+  const ruleSelection = useMultiSelect(visibleRuleIds);
+  const [confirmDeleteRules, setConfirmDeleteRules] = useState(false);
+
   const mask = (v: number) => (hideBalances ? 'Rp••••••' : formatRupiah(v));
 
   return (
@@ -192,18 +211,45 @@ export const RecurringAndGoalsSection: React.FC<{
           <div>
             <h2 className="text-lg font-bold text-slate-900">Target Tabungan</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Pantau progres dana darurat, liburan, atau pembelian barang impian secara offline
+              Tap &amp; tahan target untuk memilih banyak sekaligus.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowGoalForm((p) => !p)}
-            className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5"
-          >
-            <AddIcon size={15} />
-            <span>Target Baru</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {savingsGoals.length > 0 && (
+              <button
+                type="button"
+                onClick={goalSelection.toggleManualMode}
+                className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                  goalSelection.isSelectionMode
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {goalSelection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowGoalForm((p) => !p)}
+              className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+            >
+              <AddIcon size={15} />
+              <span>Target Baru</span>
+            </button>
+          </div>
         </div>
+
+        {goalSelection.isSelectionMode && (
+          <BulkSelectionBar
+            selectedCount={goalSelection.activeSelectedIds.length}
+            allSelected={goalSelection.allSelected}
+            totalCount={visibleGoalIds.length}
+            itemLabel="target"
+            onClear={goalSelection.clearSelection}
+            onToggleSelectAll={goalSelection.toggleSelectAll}
+            onDelete={() => setConfirmDeleteGoals(true)}
+          />
+        )}
 
         {showGoalForm && (
           <form
@@ -289,10 +335,21 @@ export const RecurringAndGoalsSection: React.FC<{
                   ? Math.min(100, Math.round((goal.currentAmountIdr / goal.targetAmountIdr) * 100))
                   : 0;
               const linkedWallet = wallets.find((w) => w.id === goal.linkedWalletId);
+              const isSelected = goalSelection.activeSelectedIds.includes(goal.id);
               return (
-                <div
+                <SelectableContainer
                   key={goal.id}
-                  className="border border-slate-200 rounded-xl p-4 space-y-2.5"
+                  isSelectionMode={goalSelection.isSelectionMode}
+                  isSelected={isSelected}
+                  onLongPress={() => goalSelection.enterAndToggle(goal.id)}
+                  onToggleSelect={() => goalSelection.toggleItem(goal.id)}
+                  className={`border rounded-xl p-4 space-y-2.5 select-none transition-colors ${
+                    isSelected
+                      ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/30 cursor-pointer'
+                      : goalSelection.isSelectionMode
+                      ? 'border-slate-200 hover:border-emerald-300 cursor-pointer'
+                      : 'border-slate-200'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -302,7 +359,12 @@ export const RecurringAndGoalsSection: React.FC<{
                         {linkedWallet ? ` · ${linkedWallet.name}` : ''}
                       </p>
                     </div>
-                    <span className="text-xs font-bold font-mono-num text-[#16A34A]">{pct}%</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-xs font-bold font-mono-num text-[#16A34A]">{pct}%</span>
+                      {goalSelection.isSelectionMode && (
+                        <SelectionCheckIndicator isSelected={isSelected} />
+                      )}
+                    </div>
                   </div>
                   <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                     <div
@@ -314,27 +376,29 @@ export const RecurringAndGoalsSection: React.FC<{
                     <span className="font-semibold text-slate-800">{mask(goal.currentAmountIdr)}</span>
                     <span className="text-slate-500">dari {mask(goal.targetAmountIdr)}</span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setContributeTarget(goal);
-                        setContributeAmount('');
-                      }}
-                      className="text-xs font-semibold text-emerald-700 hover:underline min-h-[34px]"
-                    >
-                      + Setor Dana
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteGoal(goal.id)}
-                      className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-rose-700 flex items-center justify-center"
-                      aria-label={`Hapus target ${goal.name}`}
-                    >
-                      <DeleteOutlineIcon />
-                    </button>
-                  </div>
-                </div>
+                  {!goalSelection.isSelectionMode && (
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContributeTarget(goal);
+                          setContributeAmount('');
+                        }}
+                        className="text-xs font-semibold text-emerald-700 hover:underline min-h-[34px]"
+                      >
+                        + Setor Dana
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteGoal(goal.id)}
+                        className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-rose-700 flex items-center justify-center"
+                        aria-label={`Hapus target ${goal.name}`}
+                      >
+                        <DeleteOutlineIcon />
+                      </button>
+                    </div>
+                  )}
+                </SelectableContainer>
               );
             })}
           </div>
@@ -346,10 +410,23 @@ export const RecurringAndGoalsSection: React.FC<{
           <div>
             <h2 className="text-lg font-bold text-slate-900">Tagihan &amp; Pemasukan Berulang</h2>
             <p className="text-xs text-slate-500">
-              Jadwal otomatis gaji bulanan, listrik, internet, atau sewa tempat tinggal
+              Tap &amp; tahan jadwal untuk memilih banyak sekaligus.
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {recurringRules.length > 0 && (
+              <button
+                type="button"
+                onClick={ruleSelection.toggleManualMode}
+                className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                  ruleSelection.isSelectionMode
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {ruleSelection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenNewRecurringTx}
@@ -367,6 +444,18 @@ export const RecurringAndGoalsSection: React.FC<{
           </div>
         </div>
 
+        {ruleSelection.isSelectionMode && (
+          <BulkSelectionBar
+            selectedCount={ruleSelection.activeSelectedIds.length}
+            allSelected={ruleSelection.allSelected}
+            totalCount={visibleRuleIds.length}
+            itemLabel="jadwal"
+            onClear={ruleSelection.clearSelection}
+            onToggleSelectAll={ruleSelection.toggleSelectAll}
+            onDelete={() => setConfirmDeleteRules(true)}
+          />
+        )}
+
         {recurringRules.length === 0 ? (
           <p className="text-sm text-slate-500 py-3">
             Belum ada jadwal berulang. Centang "Transaksi Berulang?" saat mencatat transaksi baru.
@@ -376,8 +465,22 @@ export const RecurringAndGoalsSection: React.FC<{
             {recurringRules.map((rule) => {
               const wallet = wallets.find((w) => w.id === rule.walletId);
               const nominal = presentTransactionNominal(rule.type, rule.amountIdr, rule.interestOrFeeIdr, hideBalances);
+              const isSelected = ruleSelection.activeSelectedIds.includes(rule.id);
               return (
-                <div key={rule.id} className="py-3 flex items-center justify-between gap-3">
+                <SelectableContainer
+                  key={rule.id}
+                  isSelectionMode={ruleSelection.isSelectionMode}
+                  isSelected={isSelected}
+                  onLongPress={() => ruleSelection.enterAndToggle(rule.id)}
+                  onToggleSelect={() => ruleSelection.toggleItem(rule.id)}
+                  className={`py-3 flex items-center justify-between gap-3 rounded-xl select-none transition-colors ${
+                    isSelected
+                      ? 'bg-emerald-50/90 px-2.5 ring-1 ring-emerald-400/50 cursor-pointer'
+                      : ruleSelection.isSelectionMode
+                      ? 'px-2 hover:bg-slate-50 cursor-pointer'
+                      : ''
+                  }`}
+                >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="text-emerald-700">
@@ -393,22 +496,28 @@ export const RecurringAndGoalsSection: React.FC<{
                     <span className={`text-sm font-semibold font-mono-num ${nominal.colorClass}`}>
                       {nominal.formatted}
                     </span>
-                    <input
-                      type="checkbox"
-                      checked={rule.isActive}
-                      onChange={(e) => onToggleRule(rule.id, e.target.checked)}
-                      className="h-4 w-4 accent-emerald-700"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onDeleteRule(rule.id)}
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-700"
-                      aria-label="Hapus jadwal"
-                    >
-                      <DeleteOutlineIcon />
-                    </button>
+                    {ruleSelection.isSelectionMode ? (
+                      <SelectionCheckIndicator isSelected={isSelected} />
+                    ) : (
+                      <>
+                        <input
+                          type="checkbox"
+                          checked={rule.isActive}
+                          onChange={(e) => onToggleRule(rule.id, e.target.checked)}
+                          className="h-4 w-4 accent-emerald-700"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRule(rule.id)}
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-700"
+                          aria-label="Hapus jadwal"
+                        >
+                          <DeleteOutlineIcon />
+                        </button>
+                      </>
+                    )}
                   </div>
-                </div>
+                </SelectableContainer>
               );
             })}
           </div>
@@ -471,6 +580,39 @@ export const RecurringAndGoalsSection: React.FC<{
           </form>
         </div>
       )}
+      <BulkDeleteConfirmModal
+        open={confirmDeleteGoals && goalSelection.activeSelectedIds.length > 0}
+        title={`Hapus ${goalSelection.activeSelectedIds.length} Target Tabungan?`}
+        message="Target tabungan yang dipilih akan dihapus. Saldo dompet dan transaksi lama Anda tidak ikut berubah."
+        count={goalSelection.activeSelectedIds.length}
+        onCancel={() => setConfirmDeleteGoals(false)}
+        onConfirm={() => {
+          if (onDeleteGoals) {
+            onDeleteGoals(goalSelection.activeSelectedIds);
+          } else {
+            goalSelection.activeSelectedIds.forEach((id) => onDeleteGoal(id));
+          }
+          goalSelection.clearSelection();
+          setConfirmDeleteGoals(false);
+        }}
+      />
+
+      <BulkDeleteConfirmModal
+        open={confirmDeleteRules && ruleSelection.activeSelectedIds.length > 0}
+        title={`Hapus ${ruleSelection.activeSelectedIds.length} Jadwal Berulang?`}
+        message="Jadwal transaksi berulang yang dipilih akan dihapus permanen."
+        count={ruleSelection.activeSelectedIds.length}
+        onCancel={() => setConfirmDeleteRules(false)}
+        onConfirm={() => {
+          if (onDeleteRules) {
+            onDeleteRules(ruleSelection.activeSelectedIds);
+          } else {
+            ruleSelection.activeSelectedIds.forEach((id) => onDeleteRule(id));
+          }
+          ruleSelection.clearSelection();
+          setConfirmDeleteRules(false);
+        }}
+      />
     </div>
   );
 };
@@ -483,7 +625,8 @@ export const DebtBookSection: React.FC<{
   onAddDebt: (item: Omit<DebtItem, 'id' | 'createdAt' | 'isSettled'>, walletId: number) => void;
   onSettlePayment: (debtId: number, amountIdr: number, feeIdr: number, walletId: number) => void;
   onDeleteDebt: (debtId: number) => void;
-}> = ({ debts, wallets, hideBalances, onAddDebt, onSettlePayment, onDeleteDebt }) => {
+  onDeleteDebts?: (debtIds: number[]) => void;
+}> = ({ debts, wallets, hideBalances, onAddDebt, onSettlePayment, onDeleteDebt, onDeleteDebts }) => {
   const [tab, setTab] = useState<'DEBT' | 'RECEIVABLE'>('DEBT');
   const [showAdd, setShowAdd] = useState(false);
   const [counterparty, setCounterparty] = useState('');
@@ -495,8 +638,12 @@ export const DebtBookSection: React.FC<{
   const [payAmount, setPayAmount] = useState('');
   const [payFee, setPayFee] = useState('');
   const [payWalletId, setPayWalletId] = useState(wallets[0]?.id ?? 1);
+  const [confirmDeleteDebts, setConfirmDeleteDebts] = useState(false);
 
   const list = useMemo(() => debts.filter((d) => d.direction === tab), [debts, tab]);
+  const visibleDebtIds = useMemo(() => list.map((d) => d.id), [list]);
+  const debtSelection = useMultiSelect(visibleDebtIds);
+
   const totalOutstanding = useMemo(
     () => list.filter((d) => !d.isSettled).reduce((s, d) => s + d.remainingPrincipalIdr, 0),
     [list]
@@ -520,14 +667,29 @@ export const DebtBookSection: React.FC<{
             </span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAdd((p) => !p)}
-          className="min-h-[42px] px-4 rounded-xl bg-emerald-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5"
-        >
-          <AddIcon size={15} />
-          <span>Catat {tab === 'DEBT' ? 'Utang' : 'Piutang'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {list.length > 0 && (
+            <button
+              type="button"
+              onClick={debtSelection.toggleManualMode}
+              className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                debtSelection.isSelectionMode
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {debtSelection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowAdd((p) => !p)}
+            className="min-h-[42px] px-4 rounded-xl bg-emerald-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+          >
+            <AddIcon size={15} />
+            <span>Catat {tab === 'DEBT' ? 'Utang' : 'Piutang'}</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl max-w-sm">
@@ -550,6 +712,18 @@ export const DebtBookSection: React.FC<{
           Piutang (Dipinjam Orang)
         </button>
       </div>
+
+      {debtSelection.isSelectionMode && (
+        <BulkSelectionBar
+          selectedCount={debtSelection.activeSelectedIds.length}
+          allSelected={debtSelection.allSelected}
+          totalCount={visibleDebtIds.length}
+          itemLabel="catatan"
+          onClear={debtSelection.clearSelection}
+          onToggleSelectAll={debtSelection.toggleSelectAll}
+          onDelete={() => setConfirmDeleteDebts(true)}
+        />
+      )}
 
       {showAdd && (
         <form
@@ -642,8 +816,22 @@ export const DebtBookSection: React.FC<{
               0,
               hideBalances
             );
+            const isSelected = debtSelection.activeSelectedIds.includes(item.id);
             return (
-              <div key={item.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <SelectableContainer
+                key={item.id}
+                isSelectionMode={debtSelection.isSelectionMode}
+                isSelected={isSelected}
+                onLongPress={() => debtSelection.enterAndToggle(item.id)}
+                onToggleSelect={() => debtSelection.toggleItem(item.id)}
+                className={`py-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl select-none transition-colors ${
+                  isSelected
+                    ? 'bg-emerald-50/90 px-2.5 ring-1 ring-emerald-400/50 cursor-pointer'
+                    : debtSelection.isSelectionMode
+                    ? 'px-2 hover:bg-slate-50 cursor-pointer'
+                    : ''
+                }`}
+              >
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-slate-900">
                     {item.counterpartyName}{' '}
@@ -661,29 +849,35 @@ export const DebtBookSection: React.FC<{
                   <span className={`text-sm font-bold font-mono-num ${nom.colorClass}`}>
                     {item.isSettled ? 'Rp0' : nom.formatted}
                   </span>
-                  {!item.isSettled && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPayTarget(item);
-                        setPayAmount(String(item.remainingPrincipalIdr));
-                        setPayFee('');
-                      }}
-                      className="min-h-[36px] px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold"
-                    >
-                      {tab === 'DEBT' ? 'Bayar' : 'Terima'}
-                    </button>
+                  {debtSelection.isSelectionMode ? (
+                    <SelectionCheckIndicator isSelected={isSelected} />
+                  ) : (
+                    <>
+                      {!item.isSettled && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayTarget(item);
+                            setPayAmount(String(item.remainingPrincipalIdr));
+                            setPayFee('');
+                          }}
+                          className="min-h-[36px] px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold"
+                        >
+                          {tab === 'DEBT' ? 'Bayar' : 'Terima'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteDebt(item.id)}
+                        aria-label="Hapus catatan"
+                        className="min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-rose-700 flex items-center justify-center"
+                      >
+                        <DeleteOutlineIcon />
+                      </button>
+                    </>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onDeleteDebt(item.id)}
-                    aria-label="Hapus catatan"
-                    className="min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-rose-700 flex items-center justify-center"
-                  >
-                    <DeleteOutlineIcon />
-                  </button>
                 </div>
-              </div>
+              </SelectableContainer>
             );
           })}
         </div>
@@ -760,6 +954,22 @@ export const DebtBookSection: React.FC<{
           </form>
         </div>
       )}
+      <BulkDeleteConfirmModal
+        open={confirmDeleteDebts && debtSelection.activeSelectedIds.length > 0}
+        title={`Hapus ${debtSelection.activeSelectedIds.length} Catatan ${tab === 'DEBT' ? 'Utang' : 'Piutang'}?`}
+        message={`Catatan ${tab === 'DEBT' ? 'utang' : 'piutang'} yang dipilih akan dihapus. Mutasi transaksi di riwayat tetap aman.`}
+        count={debtSelection.activeSelectedIds.length}
+        onCancel={() => setConfirmDeleteDebts(false)}
+        onConfirm={() => {
+          if (onDeleteDebts) {
+            onDeleteDebts(debtSelection.activeSelectedIds);
+          } else {
+            debtSelection.activeSelectedIds.forEach((id) => onDeleteDebt(id));
+          }
+          debtSelection.clearSelection();
+          setConfirmDeleteDebts(false);
+        }}
+      />
     </section>
   );
 };
@@ -769,12 +979,14 @@ export const ProductCatalogSection: React.FC<{
   items: ProductCatalogItem[];
   onAddProduct: (item: Omit<ProductCatalogItem, 'id'>) => void;
   onDeleteProduct: (id: number) => void;
-}> = ({ items, onAddProduct, onDeleteProduct }) => {
+  onDeleteProducts?: (ids: number[]) => void;
+}> = ({ items, onAddProduct, onDeleteProduct, onDeleteProducts }) => {
   const [query, setQuery] = useState('');
   const [barcode, setBarcode] = useState('');
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
   const [unit, setUnit] = useState('pcs');
+  const [confirmDeleteProducts, setConfirmDeleteProducts] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -784,13 +996,31 @@ export const ProductCatalogSection: React.FC<{
     );
   }, [items, query]);
 
+  const visibleProductIds = useMemo(() => filtered.map((i) => i.id), [filtered]);
+  const productSelection = useMultiSelect(visibleProductIds);
+
   return (
     <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-      <div>
-        <h1 className="text-lg font-bold text-slate-900">Katalog Barcode Produk</h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Daftar harga barang lokal hasil scan struk untuk mempercepat pencatatan belanja
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900">Katalog Barcode Produk</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Tap &amp; tahan barang untuk memilih banyak sekaligus.
+          </p>
+        </div>
+        {filtered.length > 0 && (
+          <button
+            type="button"
+            onClick={productSelection.toggleManualMode}
+            className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+              productSelection.isSelectionMode
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {productSelection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+          </button>
+        )}
       </div>
 
       <form
@@ -849,35 +1079,84 @@ export const ProductCatalogSection: React.FC<{
         className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 text-sm"
       />
 
+      {productSelection.isSelectionMode && (
+        <BulkSelectionBar
+          selectedCount={productSelection.activeSelectedIds.length}
+          allSelected={productSelection.allSelected}
+          totalCount={visibleProductIds.length}
+          itemLabel="produk"
+          onClear={productSelection.clearSelection}
+          onToggleSelectAll={productSelection.toggleSelectAll}
+          onDelete={() => setConfirmDeleteProducts(true)}
+        />
+      )}
+
       {filtered.length === 0 ? (
         <p className="text-sm text-slate-500 py-3">Belum ada produk dalam katalog.</p>
       ) : (
         <div className="divide-y divide-slate-100">
-          {filtered.map((item) => (
-            <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900 truncate">{item.productName}</p>
-                <p className="text-xs text-slate-500 font-mono-num">
-                  {item.barcode} · per {item.unitLabel}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-sm font-bold font-mono-num text-slate-900">
-                  {formatRupiah(item.lastPriceIdr)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onDeleteProduct(item.id)}
-                  className="min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-rose-700 flex items-center justify-center"
-                  aria-label="Hapus produk"
-                >
-                  <DeleteOutlineIcon />
-                </button>
-              </div>
-            </div>
-          ))}
+          {filtered.map((item) => {
+            const isSelected = productSelection.activeSelectedIds.includes(item.id);
+            return (
+              <SelectableContainer
+                key={item.id}
+                isSelectionMode={productSelection.isSelectionMode}
+                isSelected={isSelected}
+                onLongPress={() => productSelection.enterAndToggle(item.id)}
+                onToggleSelect={() => productSelection.toggleItem(item.id)}
+                className={`py-3 flex items-center justify-between gap-3 rounded-xl select-none transition-colors ${
+                  isSelected
+                    ? 'bg-emerald-50/90 px-2.5 ring-1 ring-emerald-400/50 cursor-pointer'
+                    : productSelection.isSelectionMode
+                    ? 'px-2 hover:bg-slate-50 cursor-pointer'
+                    : ''
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 truncate">{item.productName}</p>
+                  <p className="text-xs text-slate-500 font-mono-num">
+                    {item.barcode} · per {item.unitLabel}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-sm font-bold font-mono-num text-slate-900">
+                    {formatRupiah(item.lastPriceIdr)}
+                  </span>
+                  {productSelection.isSelectionMode ? (
+                    <SelectionCheckIndicator isSelected={isSelected} />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteProduct(item.id)}
+                      className="min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-rose-700 flex items-center justify-center"
+                      aria-label="Hapus produk"
+                    >
+                      <DeleteOutlineIcon />
+                    </button>
+                  )}
+                </div>
+              </SelectableContainer>
+            );
+          })}
         </div>
       )}
+
+      <BulkDeleteConfirmModal
+        open={confirmDeleteProducts && productSelection.activeSelectedIds.length > 0}
+        title={`Hapus ${productSelection.activeSelectedIds.length} Produk Katalog?`}
+        message="Produk yang dipilih akan dihapus dari katalog barcode offline."
+        count={productSelection.activeSelectedIds.length}
+        onCancel={() => setConfirmDeleteProducts(false)}
+        onConfirm={() => {
+          if (onDeleteProducts) {
+            onDeleteProducts(productSelection.activeSelectedIds);
+          } else {
+            productSelection.activeSelectedIds.forEach((id) => onDeleteProduct(id));
+          }
+          productSelection.clearSelection();
+          setConfirmDeleteProducts(false);
+        }}
+      />
     </section>
   );
 };
@@ -889,8 +1168,9 @@ export const NotificationParserSection: React.FC<{
   onToggleRule: (id: number, enabled: boolean) => void;
   onAddRule: (rule: Omit<NotificationRuleItem, 'id'>) => void;
   onDeleteRule: (id: number) => void;
+  onDeleteRules?: (ids: number[]) => void;
   onCreateDraftFromTest: (amountIdr: number, note: string, walletId: number, direction: 'EXPENSE' | 'INCOME') => void;
-}> = ({ rules, wallets, onToggleRule, onAddRule, onDeleteRule, onCreateDraftFromTest }) => {
+}> = ({ rules, wallets, onToggleRule, onAddRule, onDeleteRule, onDeleteRules, onCreateDraftFromTest }) => {
   const [sampleText, setSampleText] = useState(
     'Pembayaran QRIS sebesar Rp65.000 di Warung Mbak Yanti berhasil dari BCA Mobile.'
   );
@@ -898,6 +1178,10 @@ export const NotificationParserSection: React.FC<{
   const [ruleName, setRuleName] = useState('');
   const [pkgName, setPkgName] = useState('com.bca');
   const [regexStr, setRegexStr] = useState('Rp\\s*([\\d.,]+)');
+  const [confirmDeleteRules, setConfirmDeleteRules] = useState(false);
+
+  const visibleRuleIds = useMemo(() => rules.map((r) => r.id), [rules]);
+  const nRuleSelection = useMultiSelect(visibleRuleIds);
 
   const activeRule = rules.find((r) => r.id === testRuleId) ?? rules[0];
 
@@ -919,11 +1203,26 @@ export const NotificationParserSection: React.FC<{
   return (
     <div className="space-y-6">
       <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">Allowlist Parser Notifikasi M-Banking &amp; E-Wallet</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Hanya notifikasi dari aplikasi yang diaktifkan di bawah ini yang diproses lokal menjadi draft transaksi
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">Allowlist Parser Notifikasi M-Banking &amp; E-Wallet</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Tap &amp; tahan aturan untuk memilih banyak sekaligus.
+            </p>
+          </div>
+          {rules.length > 0 && (
+            <button
+              type="button"
+              onClick={nRuleSelection.toggleManualMode}
+              className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                nRuleSelection.isSelectionMode
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {nRuleSelection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+            </button>
+          )}
         </div>
 
         <form
@@ -975,11 +1274,37 @@ export const NotificationParserSection: React.FC<{
           </button>
         </form>
 
+        {nRuleSelection.isSelectionMode && (
+          <BulkSelectionBar
+            selectedCount={nRuleSelection.activeSelectedIds.length}
+            allSelected={nRuleSelection.allSelected}
+            totalCount={visibleRuleIds.length}
+            itemLabel="aturan"
+            onClear={nRuleSelection.clearSelection}
+            onToggleSelectAll={nRuleSelection.toggleSelectAll}
+            onDelete={() => setConfirmDeleteRules(true)}
+          />
+        )}
+
         <div className="divide-y divide-slate-100">
           {rules.map((r) => {
             const w = wallets.find((x) => x.id === r.defaultWalletId);
+            const isSelected = nRuleSelection.activeSelectedIds.includes(r.id);
             return (
-              <div key={r.id} className="py-3 flex items-center justify-between gap-3">
+              <SelectableContainer
+                key={r.id}
+                isSelectionMode={nRuleSelection.isSelectionMode}
+                isSelected={isSelected}
+                onLongPress={() => nRuleSelection.enterAndToggle(r.id)}
+                onToggleSelect={() => nRuleSelection.toggleItem(r.id)}
+                className={`py-3 flex items-center justify-between gap-3 rounded-xl select-none transition-colors ${
+                  isSelected
+                    ? 'bg-emerald-50/90 px-2.5 ring-1 ring-emerald-400/50 cursor-pointer'
+                    : nRuleSelection.isSelectionMode
+                    ? 'px-2 hover:bg-slate-50 cursor-pointer'
+                    : ''
+                }`}
+              >
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900">{r.ruleName}</p>
                   <p className="text-xs text-slate-500 font-mono-num truncate">
@@ -988,25 +1313,48 @@ export const NotificationParserSection: React.FC<{
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={r.isEnabled}
-                    onChange={(e) => onToggleRule(r.id, e.target.checked)}
-                    className="h-4 w-4 accent-emerald-700"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onDeleteRule(r.id)}
-                    className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-rose-700 flex items-center justify-center"
-                    aria-label="Hapus aturan"
-                  >
-                    <DeleteOutlineIcon />
-                  </button>
+                  {nRuleSelection.isSelectionMode ? (
+                    <SelectionCheckIndicator isSelected={isSelected} />
+                  ) : (
+                    <>
+                      <input
+                        type="checkbox"
+                        checked={r.isEnabled}
+                        onChange={(e) => onToggleRule(r.id, e.target.checked)}
+                        className="h-4 w-4 accent-emerald-700"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onDeleteRule(r.id)}
+                        className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-rose-700 flex items-center justify-center"
+                        aria-label="Hapus aturan"
+                      >
+                        <DeleteOutlineIcon />
+                      </button>
+                    </>
+                  )}
                 </div>
-              </div>
+              </SelectableContainer>
             );
           })}
         </div>
+
+        <BulkDeleteConfirmModal
+          open={confirmDeleteRules && nRuleSelection.activeSelectedIds.length > 0}
+          title={`Hapus ${nRuleSelection.activeSelectedIds.length} Aturan Notifikasi?`}
+          message="Aturan allowlist yang dipilih tidak akan lagi memproses notifikasi aplikasi terkait."
+          count={nRuleSelection.activeSelectedIds.length}
+          onCancel={() => setConfirmDeleteRules(false)}
+          onConfirm={() => {
+            if (onDeleteRules) {
+              onDeleteRules(nRuleSelection.activeSelectedIds);
+            } else {
+              nRuleSelection.activeSelectedIds.forEach((id) => onDeleteRule(id));
+            }
+            nRuleSelection.clearSelection();
+            setConfirmDeleteRules(false);
+          }}
+        />
       </section>
 
       <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-3.5">

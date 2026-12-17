@@ -13,8 +13,10 @@ import com.sakulokal.app.domain.usecase.ObserveHomeSummaryUseCase
 import com.sakulokal.app.domain.usecase.RecordTransactionUseCase
 import com.sakulokal.app.domain.usecase.RecurringInputConfig
 import com.sakulokal.app.domain.usecase.RestoreTransactionUseCase
+import com.sakulokal.app.domain.usecase.RestoreTransactionsUseCase
 import com.sakulokal.app.domain.usecase.SaveCustomCategoryUseCase
 import com.sakulokal.app.domain.usecase.SoftDeleteTransactionUseCase
+import com.sakulokal.app.domain.usecase.SoftDeleteTransactionsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -26,6 +28,7 @@ import javax.inject.Inject
 
 sealed interface HomeEvent {
     data class ShowUndoDelete(val transactionId: Long, val message: String) : HomeEvent
+    data class ShowUndoBulkDelete(val transactionIds: List<Long>, val message: String) : HomeEvent
     data class ShowMessage(val message: String) : HomeEvent
 }
 
@@ -37,7 +40,9 @@ class HomeViewModel @Inject constructor(
     private val saveCustomCategoryUseCase: SaveCustomCategoryUseCase,
     private val deleteCategoryUseCase: DeleteCategoryUseCase,
     private val softDeleteTransactionUseCase: SoftDeleteTransactionUseCase,
-    private val restoreTransactionUseCase: RestoreTransactionUseCase
+    private val softDeleteTransactionsUseCase: SoftDeleteTransactionsUseCase,
+    private val restoreTransactionUseCase: RestoreTransactionUseCase,
+    private val restoreTransactionsUseCase: RestoreTransactionsUseCase
 ) : ViewModel() {
 
     val uiState: StateFlow<HomeUiState> = observeHomeSummaryUseCase()
@@ -145,6 +150,21 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun deleteCategories(categoryIds: List<Long>) {
+        if (categoryIds.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { repository.deleteCategories(categoryIds) }
+                .onSuccess { count ->
+                    if (count > 0) {
+                        _events.emit(HomeEvent.ShowMessage("${categoryIds.distinct().size} kategori dihapus"))
+                    }
+                }
+                .onFailure { err ->
+                    _events.emit(HomeEvent.ShowMessage(err.message ?: "Gagal menghapus kategori"))
+                }
+        }
+    }
+
     fun toggleRecurringRuleActive(ruleId: Long, active: Boolean) {
         viewModelScope.launch {
             repository.toggleRecurringRuleActive(ruleId, active)
@@ -155,6 +175,16 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             repository.deleteRecurringRule(ruleId)
             _events.emit(HomeEvent.ShowMessage("Jadwal transaksi berulang dihapus"))
+        }
+    }
+
+    fun deleteRecurringRules(ruleIds: List<Long>) {
+        if (ruleIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.deleteRecurringRules(ruleIds)
+            if (count > 0) {
+                _events.emit(HomeEvent.ShowMessage("$count jadwal transaksi berulang dihapus"))
+            }
         }
     }
 
@@ -184,9 +214,34 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun deleteTransactions(transactionIds: List<Long>) {
+        if (transactionIds.isEmpty()) return
+        viewModelScope.launch {
+            val deleted = softDeleteTransactionsUseCase(transactionIds)
+            if (deleted.isNotEmpty()) {
+                _events.emit(
+                    HomeEvent.ShowUndoBulkDelete(
+                        transactionIds = deleted.map { it.id },
+                        message = "${deleted.size} transaksi dihapus"
+                    )
+                )
+            }
+        }
+    }
+
     fun undoDelete(transactionId: Long) {
         viewModelScope.launch {
             restoreTransactionUseCase(transactionId)
+        }
+    }
+
+    fun undoBulkDelete(transactionIds: List<Long>) {
+        if (transactionIds.isEmpty()) return
+        viewModelScope.launch {
+            val restored = restoreTransactionsUseCase(transactionIds)
+            if (restored > 0) {
+                _events.emit(HomeEvent.ShowMessage("$restored transaksi dipulihkan"))
+            }
         }
     }
 }

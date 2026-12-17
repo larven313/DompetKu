@@ -3,10 +3,13 @@ package com.sakulokal.app.ui.drawer
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +51,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -74,7 +79,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -102,6 +109,8 @@ import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.service.NotificationParsePreview
 import com.sakulokal.app.service.NotificationRegexEvaluator
+import com.sakulokal.app.ui.components.BulkDeleteConfirmDialog
+import com.sakulokal.app.ui.components.BulkSelectionActionBar
 import com.sakulokal.app.ui.components.CategoryManagementCard
 import com.sakulokal.app.ui.components.WalletBrandBadge
 import com.sakulokal.app.ui.plans.SettingsUpdateUiState
@@ -118,7 +127,13 @@ fun DrawerCategoriesScreen(
     categories: List<Category>,
     onSaveCategory: (Category) -> Unit,
     onDeleteCategory: (Long, String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteCategories: (List<Long>) -> Unit = { ids ->
+        ids.forEach { id ->
+            val name = categories.firstOrNull { it.id == id }?.name ?: ""
+            onDeleteCategory(id, name)
+        }
+    }
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -129,13 +144,15 @@ fun DrawerCategoriesScreen(
             CategoryManagementCard(
                 categories = categories,
                 onSaveCategory = onSaveCategory,
-                onDeleteCategory = onDeleteCategory
+                onDeleteCategory = onDeleteCategory,
+                onDeleteCategories = onDeleteCategories
             )
         }
     }
 }
 
 // 2. Tagihan Berulang & Target Tabungan
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DrawerRecurringAndGoalsScreen(
     recurringRules: List<RecurringRule>,
@@ -149,13 +166,34 @@ fun DrawerRecurringAndGoalsScreen(
     onSaveGoal: (SavingsGoalItem) -> Unit,
     onContributeGoal: (Long, Long, Long) -> Unit,
     onDeleteGoal: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteRules: (List<Long>) -> Unit = { ids -> ids.forEach(onDeleteRule) },
+    onDeleteGoals: (List<Long>) -> Unit = { ids -> ids.forEach(onDeleteGoal) }
 ) {
+    val haptic = LocalHapticFeedback.current
     var activeTab by remember { mutableIntStateOf(0) }
     var editingGoal by remember { mutableStateOf<SavingsGoalItem?>(null) }
     var showGoalEditor by remember { mutableStateOf(false) }
     var contributingGoal by remember { mutableStateOf<SavingsGoalItem?>(null) }
     val walletMap = remember(wallets) { wallets.associateBy { it.id } }
+
+    var selectedGoalIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteGoalsConfirm by remember { mutableStateOf(false) }
+    var selectedRuleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteRulesConfirm by remember { mutableStateOf(false) }
+
+    val visibleGoalIds = remember(savingsGoals) { savingsGoals.map { it.id }.toSet() }
+    val activeSelectedGoalIds = selectedGoalIds.intersect(visibleGoalIds)
+    val isGoalSelectionMode = activeTab == 0 && activeSelectedGoalIds.isNotEmpty()
+
+    val visibleRuleIds = remember(recurringRules) { recurringRules.map { it.id }.toSet() }
+    val activeSelectedRuleIds = selectedRuleIds.intersect(visibleRuleIds)
+    val isRuleSelectionMode = activeTab == 1 && activeSelectedRuleIds.isNotEmpty()
+
+    BackHandler(enabled = isGoalSelectionMode || isRuleSelectionMode) {
+        if (activeTab == 0) selectedGoalIds = emptySet()
+        else selectedRuleIds = emptySet()
+    }
 
     fun mask(amount: Long, showPlus: Boolean = false): String =
         if (hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(amount, showPlus)
@@ -187,34 +225,49 @@ fun DrawerRecurringAndGoalsScreen(
         }
 
         if (activeTab == 0) {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (isGoalSelectionMode) {
+                item(key = "goal_selection_bar") {
+                    BulkSelectionActionBar(
+                        selectedCount = activeSelectedGoalIds.size,
+                        totalCount = visibleGoalIds.size,
+                        onClearSelection = { selectedGoalIds = emptySet() },
+                        onToggleSelectAll = {
+                            val allSelected = activeSelectedGoalIds.size == visibleGoalIds.size
+                            selectedGoalIds = if (allSelected) emptySet() else visibleGoalIds
+                        },
+                        onDeleteSelected = { showBulkDeleteGoalsConfirm = true }
+                    )
+                }
+            } else {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.Savings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("Target Tabungan & Dana Impian", style = MaterialTheme.typography.titleMedium)
-                        }
-                        Text(
-                            text = "Tetapkan target dana darurat, liburan, atau pembelian barang dan setor langsung dari dompet aktif.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = {
-                                editingGoal = null
-                                showGoalEditor = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Tambah Target Tabungan")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.Savings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text("Target Tabungan & Dana Impian", style = MaterialTheme.typography.titleMedium)
+                            }
+                            Text(
+                                text = "Tetapkan target dana darurat, liburan, atau pembelian barang dan setor langsung dari dompet aktif.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    editingGoal = null
+                                    showGoalEditor = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Tambah Target Tabungan")
+                            }
                         }
                     }
                 }
@@ -243,7 +296,40 @@ fun DrawerRecurringAndGoalsScreen(
                     } else 0f
                     val pct = (ratio * 100f).roundToInt()
                     val positiveColor = nominalColorForPolarity(NominalPolarity.POSITIVE)
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    val isSelected = goal.id in activeSelectedGoalIds
+                    val toggleGoal = {
+                        selectedGoalIds = if (goal.id in selectedGoalIds) {
+                            selectedGoalIds - goal.id
+                        } else {
+                            selectedGoalIds + goal.id
+                        }
+                    }
+                    Card(
+                        colors = if (isSelected) {
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                            )
+                        } else {
+                            CardDefaults.cardColors()
+                        },
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    if (isGoalSelectionMode) toggleGoal()
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    toggleGoal()
+                                }
+                            )
+                    ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -262,17 +348,25 @@ fun DrawerRecurringAndGoalsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (goal.isCompleted) positiveColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(
-                                        text = if (goal.isCompleted) "Tercapai" else "$pct%",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (goal.isCompleted) positiveColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (goal.isCompleted) positiveColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = if (goal.isCompleted) "Tercapai" else "$pct%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (goal.isCompleted) positiveColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    if (isGoalSelectionMode) {
+                                        Checkbox(checked = isSelected, onCheckedChange = null)
+                                    }
                                 }
                             }
 
@@ -302,26 +396,28 @@ fun DrawerRecurringAndGoalsScreen(
                                 )
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedButton(
-                                    onClick = { contributingGoal = goal },
-                                    enabled = wallets.isNotEmpty()
+                            if (!isGoalSelectionMode) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("+ Setor Dana")
-                                }
-                                Row {
-                                    IconButton(onClick = {
-                                        editingGoal = goal
-                                        showGoalEditor = true
-                                    }) {
-                                        Icon(Icons.Default.Edit, contentDescription = "Ubah target")
+                                    OutlinedButton(
+                                        onClick = { contributingGoal = goal },
+                                        enabled = wallets.isNotEmpty()
+                                    ) {
+                                        Text("+ Setor Dana")
                                     }
-                                    IconButton(onClick = { onDeleteGoal(goal.id) }) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus target")
+                                    Row {
+                                        IconButton(onClick = {
+                                            editingGoal = goal
+                                            showGoalEditor = true
+                                        }) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Ubah target")
+                                        }
+                                        IconButton(onClick = { onDeleteGoal(goal.id) }) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus target")
+                                        }
                                     }
                                 }
                             }
@@ -330,31 +426,46 @@ fun DrawerRecurringAndGoalsScreen(
                 }
             }
         } else {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Jadwal Tagihan & Transaksi Berulang", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Gaji bulanan, tagihan listrik, sewa, atau langganan diproses otomatis sesuai jadwal.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (isRuleSelectionMode) {
+                item(key = "drawer_rule_selection_bar") {
+                    BulkSelectionActionBar(
+                        selectedCount = activeSelectedRuleIds.size,
+                        totalCount = visibleRuleIds.size,
+                        onClearSelection = { selectedRuleIds = emptySet() },
+                        onToggleSelectAll = {
+                            val allSelected = activeSelectedRuleIds.size == visibleRuleIds.size
+                            selectedRuleIds = if (allSelected) emptySet() else visibleRuleIds
+                        },
+                        onDeleteSelected = { showBulkDeleteRulesConfirm = true }
+                    )
+                }
+            } else {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Button(onClick = onOpenNewTransaction, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Buat Jadwal")
-                            }
-                            OutlinedButton(onClick = onRunDueNow, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Proses Jatuh Tempo")
+                            Text("Jadwal Tagihan & Transaksi Berulang", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Gaji bulanan, tagihan listrik, sewa, atau langganan diproses otomatis sesuai jadwal.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(onClick = onOpenNewTransaction, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Default.Add, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Buat Jadwal")
+                                }
+                                OutlinedButton(onClick = onRunDueNow, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Proses Jatuh Tempo")
+                                }
                             }
                         }
                     }
@@ -392,7 +503,40 @@ fun DrawerRecurringAndGoalsScreen(
                             "Setiap ${rule.customIntervalValue} $unitLabel"
                         }
                     }
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    val isSelected = rule.id in activeSelectedRuleIds
+                    val toggleRule = {
+                        selectedRuleIds = if (rule.id in selectedRuleIds) {
+                            selectedRuleIds - rule.id
+                        } else {
+                            selectedRuleIds + rule.id
+                        }
+                    }
+                    Card(
+                        colors = if (isSelected) {
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                            )
+                        } else {
+                            CardDefaults.cardColors()
+                        },
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    if (isRuleSelectionMode) toggleRule()
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    toggleRule()
+                                }
+                            )
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -420,13 +564,17 @@ fun DrawerRecurringAndGoalsScreen(
                                     color = nominalColorForPolarity(formatted.polarity)
                                 )
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Switch(
-                                    checked = rule.isActive,
-                                    onCheckedChange = { onToggleRuleActive(rule.id, it) }
-                                )
-                                IconButton(onClick = { onDeleteRule(rule.id) }) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus jadwal")
+                            if (isRuleSelectionMode) {
+                                Checkbox(checked = isSelected, onCheckedChange = null)
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Switch(
+                                        checked = rule.isActive,
+                                        onCheckedChange = { onToggleRuleActive(rule.id, it) }
+                                    )
+                                    IconButton(onClick = { onDeleteRule(rule.id) }) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus jadwal")
+                                    }
                                 }
                             }
                         }
@@ -456,6 +604,34 @@ fun DrawerRecurringAndGoalsScreen(
             onContribute = { amountIdr, walletId ->
                 onContributeGoal(goal.id, amountIdr, walletId)
                 contributingGoal = null
+            }
+        )
+    }
+
+    if (showBulkDeleteGoalsConfirm && activeSelectedGoalIds.isNotEmpty()) {
+        val count = activeSelectedGoalIds.size
+        BulkDeleteConfirmDialog(
+            title = "Hapus $count Target Tabungan?",
+            message = "Target tabungan yang dipilih akan dihapus. Saldo dompet dan transaksi lama Anda tidak ikut berubah.",
+            onDismiss = { showBulkDeleteGoalsConfirm = false },
+            onConfirm = {
+                onDeleteGoals(activeSelectedGoalIds.toList())
+                selectedGoalIds = emptySet()
+                showBulkDeleteGoalsConfirm = false
+            }
+        )
+    }
+
+    if (showBulkDeleteRulesConfirm && activeSelectedRuleIds.isNotEmpty()) {
+        val count = activeSelectedRuleIds.size
+        BulkDeleteConfirmDialog(
+            title = "Hapus $count Jadwal Berulang?",
+            message = "Jadwal transaksi berulang yang dipilih akan dihapus permanen.",
+            onDismiss = { showBulkDeleteRulesConfirm = false },
+            onConfirm = {
+                onDeleteRules(activeSelectedRuleIds.toList())
+                selectedRuleIds = emptySet()
+                showBulkDeleteRulesConfirm = false
             }
         )
     }
@@ -616,6 +792,7 @@ private fun ContributeGoalDialog(
 }
 
 // 3. Buku Utang & Piutang
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DrawerDebtsScreen(
     debts: List<DebtItem>,
@@ -624,15 +801,27 @@ fun DrawerDebtsScreen(
     onCreateDebt: (DebtDirection, String, Long, Long, Long?, String) -> Unit,
     onRecordPayment: (Long, Long, Long, Long) -> Unit,
     onDeleteDebt: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteDebts: (List<Long>) -> Unit = { ids -> ids.forEach(onDeleteDebt) }
 ) {
+    val haptic = LocalHapticFeedback.current
     var activeDirection by remember { mutableStateOf(DebtDirection.PAYABLE) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var payingDebt by remember { mutableStateOf<DebtItem?>(null) }
+    var selectedDebtIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
 
     val filteredDebts = remember(debts, activeDirection) {
         debts.filter { it.direction == activeDirection }
     }
+    val visibleDebtIds = remember(filteredDebts) { filteredDebts.map { it.id }.toSet() }
+    val activeSelectedIds = selectedDebtIds.intersect(visibleDebtIds)
+    val isSelectionMode = activeSelectedIds.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedDebtIds = emptySet()
+    }
+
     val positiveColor = nominalColorForPolarity(NominalPolarity.POSITIVE)
     val negativeColor = nominalColorForPolarity(NominalPolarity.NEGATIVE)
 
@@ -658,38 +847,53 @@ fun DrawerDebtsScreen(
             }
         }
 
-        item {
-            val totalRemaining = filteredDebts.filter { !it.isSettled }.sumOf { it.remainingPrincipalIdr }
-            val polarity = if (activeDirection == DebtDirection.RECEIVABLE) NominalPolarity.POSITIVE else NominalPolarity.NEGATIVE
-            val formattedTotal = NominalColorFormatter.formatSignedNominal(
-                signedAmountIdr = if (polarity == NominalPolarity.NEGATIVE) -totalRemaining else totalRemaining,
-                showPlusForPositive = polarity == NominalPolarity.POSITIVE,
-                hideBalance = hideBalances
-            )
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (activeDirection == DebtDirection.PAYABLE) "Total Sisa Utang" else "Total Sisa Piutang",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = formattedTotal.text,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = nominalColorForPolarity(formattedTotal.polarity)
-                    )
-                    Button(
-                        onClick = { showCreateDialog = true },
-                        enabled = wallets.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth()
+        if (isSelectionMode) {
+            item(key = "debt_selection_bar") {
+                BulkSelectionActionBar(
+                    selectedCount = activeSelectedIds.size,
+                    totalCount = visibleDebtIds.size,
+                    onClearSelection = { selectedDebtIds = emptySet() },
+                    onToggleSelectAll = {
+                        val allSelected = activeSelectedIds.size == visibleDebtIds.size
+                        selectedDebtIds = if (allSelected) emptySet() else visibleDebtIds
+                    },
+                    onDeleteSelected = { showBulkDeleteConfirm = true }
+                )
+            }
+        } else {
+            item {
+                val totalRemaining = filteredDebts.filter { !it.isSettled }.sumOf { it.remainingPrincipalIdr }
+                val polarity = if (activeDirection == DebtDirection.RECEIVABLE) NominalPolarity.POSITIVE else NominalPolarity.NEGATIVE
+                val formattedTotal = NominalColorFormatter.formatSignedNominal(
+                    signedAmountIdr = if (polarity == NominalPolarity.NEGATIVE) -totalRemaining else totalRemaining,
+                    showPlusForPositive = polarity == NominalPolarity.POSITIVE,
+                    hideBalance = hideBalances
+                )
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (activeDirection == DebtDirection.PAYABLE) "Catat Utang Baru" else "Catat Piutang Baru")
+                        Text(
+                            text = if (activeDirection == DebtDirection.PAYABLE) "Total Sisa Utang" else "Total Sisa Piutang",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = formattedTotal.text,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = nominalColorForPolarity(formattedTotal.polarity)
+                        )
+                        Button(
+                            onClick = { showCreateDialog = true },
+                            enabled = wallets.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (activeDirection == DebtDirection.PAYABLE) "Catat Utang Baru" else "Catat Piutang Baru")
+                        }
                     }
                 }
             }
@@ -714,7 +918,40 @@ fun DrawerDebtsScreen(
                     showPlusForPositive = isReceivable,
                     hideBalance = hideBalances
                 )
-                Card(modifier = Modifier.fillMaxWidth()) {
+                val isSelected = debt.id in activeSelectedIds
+                val toggleDebt = {
+                    selectedDebtIds = if (debt.id in selectedDebtIds) {
+                        selectedDebtIds - debt.id
+                    } else {
+                        selectedDebtIds + debt.id
+                    }
+                }
+                Card(
+                    colors = if (isSelected) {
+                        CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                        )
+                    } else {
+                        CardDefaults.cardColors()
+                    },
+                    border = if (isSelected) {
+                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(
+                            onClick = {
+                                if (isSelectionMode) toggleDebt()
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                toggleDebt()
+                            }
+                        )
+                ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -732,27 +969,37 @@ fun DrawerDebtsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Text(
-                                text = if (debt.isSettled) "Lunas" else nominal.text,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (debt.isSettled) positiveColor else nominalColorForPolarity(nominal.polarity)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (!debt.isSettled) {
-                                OutlinedButton(onClick = { payingDebt = debt }) {
-                                    Text(if (isReceivable) "Terima Pelunasan" else "Bayar Cicilan")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (debt.isSettled) "Lunas" else nominal.text,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (debt.isSettled) positiveColor else nominalColorForPolarity(nominal.polarity)
+                                )
+                                if (isSelectionMode) {
+                                    Checkbox(checked = isSelected, onCheckedChange = null)
                                 }
-                            } else {
-                                Text("Sudah Lunas", style = MaterialTheme.typography.labelMedium, color = positiveColor)
                             }
-                            IconButton(onClick = { onDeleteDebt(debt.id) }) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus catatan", tint = negativeColor)
+                        }
+                        if (!isSelectionMode) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (!debt.isSettled) {
+                                    OutlinedButton(onClick = { payingDebt = debt }) {
+                                        Text(if (isReceivable) "Terima Pelunasan" else "Bayar Cicilan")
+                                    }
+                                } else {
+                                    Text("Sudah Lunas", style = MaterialTheme.typography.labelMedium, color = positiveColor)
+                                }
+                                IconButton(onClick = { onDeleteDebt(debt.id) }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus catatan", tint = negativeColor)
+                                }
                             }
                         }
                     }
@@ -781,6 +1028,21 @@ fun DrawerDebtsScreen(
             onPay = { principal, fee, walletId ->
                 onRecordPayment(debt.id, principal, fee, walletId)
                 payingDebt = null
+            }
+        )
+    }
+
+    if (showBulkDeleteConfirm && activeSelectedIds.isNotEmpty()) {
+        val count = activeSelectedIds.size
+        val kindLabel = if (activeDirection == DebtDirection.PAYABLE) "Utang" else "Piutang"
+        BulkDeleteConfirmDialog(
+            title = "Hapus $count Catatan $kindLabel?",
+            message = "Catatan ${kindLabel.lowercase()} yang dipilih akan dihapus. Mutasi transaksi di riwayat tetap aman.",
+            onDismiss = { showBulkDeleteConfirm = false },
+            onConfirm = {
+                onDeleteDebts(activeSelectedIds.toList())
+                selectedDebtIds = emptySet()
+                showBulkDeleteConfirm = false
             }
         )
     }
@@ -931,16 +1193,21 @@ private fun PayDebtDialog(
 }
 
 // 4. Katalog Barcode Produk
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DrawerProductCatalogScreen(
     items: List<ProductCatalogItem>,
     onSaveItem: (ProductCatalogItem) -> Unit,
     onDeleteItem: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteItems: (List<Long>) -> Unit = { ids -> ids.forEach(onDeleteItem) }
 ) {
+    val haptic = LocalHapticFeedback.current
     var query by remember { mutableStateOf("") }
     var editingItem by remember { mutableStateOf<ProductCatalogItem?>(null) }
     var showEditor by remember { mutableStateOf(false) }
+    var selectedProductIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
 
     val filtered = remember(items, query) {
         if (query.isBlank()) items else items.filter {
@@ -949,43 +1216,67 @@ fun DrawerProductCatalogScreen(
                 (it.merchantHint?.contains(query, ignoreCase = true) == true)
         }
     }
+    val visibleProductIds = remember(filtered) { filtered.map { it.id }.toSet() }
+    val activeSelectedIds = selectedProductIds.intersect(visibleProductIds)
+    val isSelectionMode = activeSelectedIds.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedProductIds = emptySet()
+    }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        if (isSelectionMode) {
+            item(key = "catalog_selection_bar") {
+                BulkSelectionActionBar(
+                    selectedCount = activeSelectedIds.size,
+                    totalCount = visibleProductIds.size,
+                    onClearSelection = { selectedProductIds = emptySet() },
+                    onToggleSelectAll = {
+                        val allSelected = activeSelectedIds.size == visibleProductIds.size
+                        selectedProductIds = if (allSelected) emptySet() else visibleProductIds
+                    },
+                    onDeleteSelected = { showBulkDeleteConfirm = true }
+                )
+            }
+        } else {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Katalog Barcode Produk Offline", style = MaterialTheme.typography.titleMedium)
-                    }
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("Cari nama produk atau kode barcode...") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = {
-                            editingItem = null
-                            showEditor = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tambah Produk ke Katalog")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Katalog Barcode Produk Offline", style = MaterialTheme.typography.titleMedium)
+                        }
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text("Cari nama produk atau kode barcode...") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                editingItem = null
+                                showEditor = true
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Tambah Produk ke Katalog")
+                        }
                     }
                 }
             }
@@ -1006,7 +1297,40 @@ fun DrawerProductCatalogScreen(
             }
         } else {
             items(filtered, key = { "cat_prod_${it.id}" }) { prod ->
-                Card(modifier = Modifier.fillMaxWidth()) {
+                val isSelected = prod.id in activeSelectedIds
+                val toggleProduct = {
+                    selectedProductIds = if (prod.id in selectedProductIds) {
+                        selectedProductIds - prod.id
+                    } else {
+                        selectedProductIds + prod.id
+                    }
+                }
+                Card(
+                    colors = if (isSelected) {
+                        CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                        )
+                    } else {
+                        CardDefaults.cardColors()
+                    },
+                    border = if (isSelected) {
+                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(
+                            onClick = {
+                                if (isSelectionMode) toggleProduct()
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                toggleProduct()
+                            }
+                        )
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1028,15 +1352,19 @@ fun DrawerProductCatalogScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Row {
-                            IconButton(onClick = {
-                                editingItem = prod
-                                showEditor = true
-                            }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Ubah produk")
-                            }
-                            IconButton(onClick = { onDeleteItem(prod.id) }) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus produk")
+                        if (isSelectionMode) {
+                            Checkbox(checked = isSelected, onCheckedChange = null)
+                        } else {
+                            Row {
+                                IconButton(onClick = {
+                                    editingItem = prod
+                                    showEditor = true
+                                }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Ubah produk")
+                                }
+                                IconButton(onClick = { onDeleteItem(prod.id) }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus produk")
+                                }
                             }
                         }
                     }
@@ -1052,6 +1380,20 @@ fun DrawerProductCatalogScreen(
             onSave = {
                 onSaveItem(it)
                 showEditor = false
+            }
+        )
+    }
+
+    if (showBulkDeleteConfirm && activeSelectedIds.isNotEmpty()) {
+        val count = activeSelectedIds.size
+        BulkDeleteConfirmDialog(
+            title = "Hapus $count Produk Katalog?",
+            message = "Produk yang dipilih akan dihapus dari katalog barcode offline.",
+            onDismiss = { showBulkDeleteConfirm = false },
+            onConfirm = {
+                onDeleteItems(activeSelectedIds.toList())
+                selectedProductIds = emptySet()
+                showBulkDeleteConfirm = false
             }
         )
     }
@@ -1138,14 +1480,17 @@ private fun ProductCatalogEditorDialog(
 }
 
 // 5. Otomatisasi & Parser Notifikasi
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DrawerNotificationAutomationScreen(
     rules: List<NotificationRuleItem>,
     onSaveRule: (NotificationRuleItem) -> Unit,
     onDeleteRule: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteRules: (List<Long>) -> Unit = { ids -> ids.forEach(onDeleteRule) }
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val listenerEnabled = remember(context) {
         NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
     }
@@ -1157,104 +1502,118 @@ fun DrawerNotificationAutomationScreen(
 
     var editingRule by remember { mutableStateOf<NotificationRuleItem?>(null) }
     var showRuleEditor by remember { mutableStateOf(false) }
+    var selectedRuleIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+
+    val visibleRuleIds = remember(rules) { rules.map { it.id }.toSet() }
+    val activeSelectedIds = selectedRuleIds.intersect(visibleRuleIds)
+    val isSelectionMode = activeSelectedIds.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedRuleIds = emptySet()
+    }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        if (!isSelectionMode) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Pendengar Notifikasi m-Banking & E-Wallet", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(
-                        text = if (listenerEnabled) {
-                            "Akses notifikasi perangkat AKTIF. Hanya aplikasi dalam allowlist di bawah yang diproses secara lokal."
-                        } else {
-                            "Akses notifikasi belum diaktifkan. Aktifkan agar transaksi dari m-banking masuk ke Antrean Draft."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = {
-                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (listenerEnabled) "Buka Pengaturan Akses Notifikasi" else "Aktifkan Akses Notifikasi")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Pendengar Notifikasi m-Banking & E-Wallet", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            text = if (listenerEnabled) {
+                                "Akses notifikasi perangkat AKTIF. Hanya aplikasi dalam allowlist di bawah yang diproses secara lokal."
+                            } else {
+                                "Akses notifikasi belum diaktifkan. Aktifkan agar transaksi dari m-banking masuk ke Antrean Draft."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (listenerEnabled) "Buka Pengaturan Akses Notifikasi" else "Aktifkan Akses Notifikasi")
+                        }
                     }
                 }
             }
-        }
 
-        // Penguji Regex Langsung
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Uji Pola Regex Notifikasi", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = testTitle,
-                        onValueChange = { testTitle = it },
-                        label = { Text("Judul Notifikasi Uji") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = testBody,
-                        onValueChange = { testBody = it },
-                        label = { Text("Isi Teks Notifikasi Uji") },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            hasTested = true
-                            testResult = rules
-                                .filter { it.isEnabled }
-                                .firstNotNullOfOrNull { NotificationRegexEvaluator.evaluate(it, testTitle, testBody) }
-                        },
-                        modifier = Modifier.fillMaxWidth()
+            // Penguji Regex Langsung
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Uji Pencocokan Regex")
-                    }
-                    if (hasTested) {
-                        val preview = testResult
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        Text("Uji Pola Regex Notifikasi", style = MaterialTheme.typography.titleMedium)
+                        OutlinedTextField(
+                            value = testTitle,
+                            onValueChange = { testTitle = it },
+                            label = { Text("Judul Notifikasi Uji") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = testBody,
+                            onValueChange = { testBody = it },
+                            label = { Text("Isi Teks Notifikasi Uji") },
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                hasTested = true
+                                testResult = rules
+                                    .filter { it.isEnabled }
+                                    .firstNotNullOfOrNull { NotificationRegexEvaluator.evaluate(it, testTitle, testBody) }
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                if (preview != null) {
-                                    Text(
-                                        text = "Cocok: ${preview.matchedRuleName}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = nominalColorForPolarity(NominalPolarity.POSITIVE),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Nominal: ${IndonesianFormatters.formatRupiah(preview.amountIdr)} · Keterangan: ${preview.merchant}",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                } else {
-                                    Text(
-                                        text = "Tidak ada aturan aktif yang cocok dengan contoh notifikasi tersebut.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
+                            Text("Uji Pencocokan Regex")
+                        }
+                        if (hasTested) {
+                            val preview = testResult
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    if (preview != null) {
+                                        Text(
+                                            text = "Cocok: ${preview.matchedRuleName}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = nominalColorForPolarity(NominalPolarity.POSITIVE),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Nominal: ${IndonesianFormatters.formatRupiah(preview.amountIdr)} · Keterangan: ${preview.merchant}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Tidak ada aturan aktif yang cocok dengan contoh notifikasi tersebut.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1270,17 +1629,67 @@ fun DrawerNotificationAutomationScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Allowlist Aplikasi & Aturan Regex", style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = {
-                    editingRule = null
-                    showRuleEditor = true
-                }) {
-                    Text("+ Tambah Aturan")
+                if (!isSelectionMode) {
+                    TextButton(onClick = {
+                        editingRule = null
+                        showRuleEditor = true
+                    }) {
+                        Text("+ Tambah Aturan")
+                    }
                 }
             }
         }
 
+        if (isSelectionMode) {
+            item(key = "nrule_selection_bar") {
+                BulkSelectionActionBar(
+                    selectedCount = activeSelectedIds.size,
+                    totalCount = visibleRuleIds.size,
+                    onClearSelection = { selectedRuleIds = emptySet() },
+                    onToggleSelectAll = {
+                        val allSelected = activeSelectedIds.size == visibleRuleIds.size
+                        selectedRuleIds = if (allSelected) emptySet() else visibleRuleIds
+                    },
+                    onDeleteSelected = { showBulkDeleteConfirm = true }
+                )
+            }
+        }
+
         items(rules, key = { "nrule_${it.id}" }) { rule ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            val isSelected = rule.id in activeSelectedIds
+            val toggleRule = {
+                selectedRuleIds = if (rule.id in selectedRuleIds) {
+                    selectedRuleIds - rule.id
+                } else {
+                    selectedRuleIds + rule.id
+                }
+            }
+            Card(
+                colors = if (isSelected) {
+                    CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                    )
+                } else {
+                    CardDefaults.cardColors()
+                },
+                border = if (isSelected) {
+                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                } else {
+                    null
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = {
+                            if (isSelectionMode) toggleRule()
+                        },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            toggleRule()
+                        }
+                    )
+            ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1300,10 +1709,14 @@ fun DrawerNotificationAutomationScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Switch(
-                            checked = rule.isEnabled,
-                            onCheckedChange = { enabled -> onSaveRule(rule.copy(isEnabled = enabled)) }
-                        )
+                        if (isSelectionMode) {
+                            Checkbox(checked = isSelected, onCheckedChange = null)
+                        } else {
+                            Switch(
+                                checked = rule.isEnabled,
+                                onCheckedChange = { enabled -> onSaveRule(rule.copy(isEnabled = enabled)) }
+                            )
+                        }
                     }
                     Text(
                         text = "Mode: ${if (rule.mode == NotificationMode.DRAFT_QUEUE) "Antrean Draft" else "Catat Otomatis"} · Regex: ${rule.amountRegex}",
@@ -1312,18 +1725,20 @@ fun DrawerNotificationAutomationScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        IconButton(onClick = {
-                            editingRule = rule
-                            showRuleEditor = true
-                        }) {
-                            Icon(Icons.Default.Edit, contentDescription = "Ubah aturan")
-                        }
-                        IconButton(onClick = { onDeleteRule(rule.id) }) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus aturan")
+                    if (!isSelectionMode) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            IconButton(onClick = {
+                                editingRule = rule
+                                showRuleEditor = true
+                            }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Ubah aturan")
+                            }
+                            IconButton(onClick = { onDeleteRule(rule.id) }) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus aturan")
+                            }
                         }
                     }
                 }
@@ -1338,6 +1753,20 @@ fun DrawerNotificationAutomationScreen(
             onSave = {
                 onSaveRule(it)
                 showRuleEditor = false
+            }
+        )
+    }
+
+    if (showBulkDeleteConfirm && activeSelectedIds.isNotEmpty()) {
+        val count = activeSelectedIds.size
+        BulkDeleteConfirmDialog(
+            title = "Hapus $count Aturan Notifikasi?",
+            message = "Aturan allowlist yang dipilih tidak akan lagi memproses notifikasi aplikasi terkait.",
+            onDismiss = { showBulkDeleteConfirm = false },
+            onConfirm = {
+                onDeleteRules(activeSelectedIds.toList())
+                selectedRuleIds = emptySet()
+                showBulkDeleteConfirm = false
             }
         )
     }

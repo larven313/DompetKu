@@ -8,6 +8,13 @@ import {
   RepeatIcon,
   TuneIcon,
 } from './Icons';
+import {
+  BulkDeleteConfirmModal,
+  BulkSelectionBar,
+  SelectableContainer,
+  SelectionCheckIndicator,
+  useMultiSelect,
+} from './BulkSelectionBar';
 import { CategoryDropdown } from './CategoryDropdown';
 import { RupiahInput } from './RupiahInput';
 import {
@@ -174,6 +181,13 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
   const [prefillCategoryId, setPrefillCategoryId] = useState<number | undefined>(undefined);
   const [showAddAllocation, setShowAddAllocation] = useState(false);
   const [showBasisSettings, setShowBasisSettings] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+
+  const visibleAllocationIds = useMemo(
+    () => budgetSummary.items.map((i) => i.allocation.id),
+    [budgetSummary.items]
+  );
+  const selection = useMultiSelect(visibleAllocationIds);
 
   const salaryCategoryId = useMemo(
     () => resolveSalaryCategoryId(categories, settings.salaryCategoryId),
@@ -203,6 +217,16 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
       ...settings,
       allocations: settings.allocations.filter((a) => a.id !== id),
     });
+  };
+
+  const handleBulkDeleteAllocations = (ids: number[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    onSaveSettings({
+      ...settings,
+      allocations: settings.allocations.filter((a) => !idSet.has(a.id)),
+    });
+    selection.clearSelection();
   };
 
   return (
@@ -336,22 +360,49 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
           <div>
             <h2 className="text-base font-bold text-slate-900">Pos Anggaran</h2>
             <p className="text-xs text-slate-500">
-              Pos pengeluaran terpantau dari kategori; Tabungan &amp; Investasi terpantau dari transfer ke dompet tujuan.
+              Tap &amp; tahan pos anggaran untuk memilih banyak dan hapus sekaligus.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingAllocation(null);
-              setPrefillCategoryId(undefined);
-              setShowAddAllocation(true);
-            }}
-            className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors"
-          >
-            <AddIcon size={16} />
-            <span>Tambah Pos</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {budgetSummary.items.length > 0 && (
+              <button
+                type="button"
+                onClick={selection.toggleManualMode}
+                className={`min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors ${
+                  selection.isSelectionMode
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {selection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingAllocation(null);
+                setPrefillCategoryId(undefined);
+                setShowAddAllocation(true);
+              }}
+              className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors"
+            >
+              <AddIcon size={16} />
+              <span>Tambah Pos</span>
+            </button>
+          </div>
         </div>
+
+        {selection.isSelectionMode && (
+          <BulkSelectionBar
+            selectedCount={selection.activeSelectedIds.length}
+            allSelected={selection.allSelected}
+            totalCount={visibleAllocationIds.length}
+            itemLabel="pos"
+            onClear={selection.clearSelection}
+            onToggleSelectAll={selection.toggleSelectAll}
+            onDelete={() => setConfirmBulkDelete(true)}
+          />
+        )}
 
         {(budgetSummary.salaryBasisIdr === 0 ||
           (budgetSummary.periodExpenseCount === 0 && budgetSummary.totalAllPostedExpenseCount > 0) ||
@@ -470,10 +521,21 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
                   ? { label: 'Target Tercapai', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
                   : { label: isGoalKind ? 'Dalam Proses' : 'Aman', cls: 'bg-slate-50 text-slate-700 border-slate-200' };
 
+              const isSelected = selection.activeSelectedIds.includes(allocation.id);
               return (
-                <div
+                <SelectableContainer
                   key={allocation.id}
-                  className="border border-slate-200 rounded-2xl p-4 space-y-3 hover:border-slate-300 transition-colors"
+                  isSelectionMode={selection.isSelectionMode}
+                  isSelected={isSelected}
+                  onLongPress={() => selection.enterAndToggle(allocation.id)}
+                  onToggleSelect={() => selection.toggleItem(allocation.id)}
+                  className={`border rounded-2xl p-4 space-y-3 transition-colors select-none ${
+                    isSelected
+                      ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/30 cursor-pointer'
+                      : selection.isSelectionMode
+                      ? 'border-slate-200 hover:border-emerald-300 cursor-pointer'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
@@ -501,11 +563,16 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
                       </div>
                     </div>
 
-                    <span
-                      className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold shrink-0 ${statusBadge.cls}`}
-                    >
-                      {statusBadge.label}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold shrink-0 ${statusBadge.cls}`}
+                      >
+                        {statusBadge.label}
+                      </span>
+                      {selection.isSelectionMode && (
+                        <SelectionCheckIndicator isSelected={isSelected} />
+                      )}
+                    </div>
                   </div>
 
                   <div className="space-y-1.5">
@@ -555,40 +622,42 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                    {isGoalKind ? (
-                      <button
-                        type="button"
-                        onClick={() => onRecordTransferToTarget(allocation.walletId)}
-                        className="text-xs font-semibold text-emerald-700 hover:underline min-h-[36px]"
-                      >
-                        + Catat Transfer {KIND_LABELS[allocation.targetKind]}
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-slate-400">Otomatis dari transaksi</span>
-                    )}
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingAllocation(allocation);
-                          setShowAddAllocation(true);
-                        }}
-                        className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                      >
-                        Ubah
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteAllocation(allocation.id)}
-                        aria-label={`Hapus pos ${allocation.name}`}
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50"
-                      >
-                        <DeleteOutlineIcon />
-                      </button>
+                  {!selection.isSelectionMode && (
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      {isGoalKind ? (
+                        <button
+                          type="button"
+                          onClick={() => onRecordTransferToTarget(allocation.walletId)}
+                          className="text-xs font-semibold text-emerald-700 hover:underline min-h-[36px]"
+                        >
+                          + Catat Transfer {KIND_LABELS[allocation.targetKind]}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">Otomatis dari transaksi</span>
+                      )}
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAllocation(allocation);
+                            setShowAddAllocation(true);
+                          }}
+                          className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          Ubah
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAllocation(allocation.id)}
+                          aria-label={`Hapus pos ${allocation.name}`}
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50"
+                        >
+                          <DeleteOutlineIcon />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </div>
+                  )}
+                </SelectableContainer>
               );
             })}
           </div>
@@ -626,6 +695,17 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
           }}
         />
       )}
+      <BulkDeleteConfirmModal
+        open={confirmBulkDelete && selection.activeSelectedIds.length > 0}
+        title={`Hapus ${selection.activeSelectedIds.length} Pos Anggaran?`}
+        message="Pos anggaran yang dipilih akan dihapus dari pembagian gaji Anda. Catatan transaksi lama tetap aman."
+        count={selection.activeSelectedIds.length}
+        onCancel={() => setConfirmBulkDelete(false)}
+        onConfirm={() => {
+          handleBulkDeleteAllocations(selection.activeSelectedIds);
+          setConfirmBulkDelete(false);
+        }}
+      />
     </div>
   );
 };

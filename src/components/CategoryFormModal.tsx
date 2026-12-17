@@ -9,6 +9,13 @@ import {
   EditOutlineIcon,
   fileToCustomIconDataUrl,
 } from './Icons';
+import {
+  BulkDeleteConfirmModal,
+  BulkSelectionBar,
+  SelectableContainer,
+  SelectionCheckIndicator,
+  useMultiSelect,
+} from './BulkSelectionBar';
 import { Category } from '../types/finance';
 
 type CategoryKind = Category['kind'];
@@ -298,6 +305,7 @@ interface CategoryManagerSectionProps {
   onCreateCategory: (cat: Omit<Category, 'id'>) => Category;
   onUpdateCategory: (cat: Category) => void;
   onDeleteCategory: (categoryId: number) => void;
+  onDeleteCategories?: (categoryIds: number[]) => void;
 }
 
 export const CategoryManagerSection: React.FC<CategoryManagerSectionProps> = ({
@@ -305,6 +313,7 @@ export const CategoryManagerSection: React.FC<CategoryManagerSectionProps> = ({
   onCreateCategory,
   onUpdateCategory,
   onDeleteCategory,
+  onDeleteCategories,
 }) => {
   const [activeKind, setActiveKind] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
   const [formState, setFormState] = useState<{
@@ -313,11 +322,20 @@ export const CategoryManagerSection: React.FC<CategoryManagerSectionProps> = ({
     parent?: Category;
   }>({ open: false });
   const [deleteTarget, setDeleteTarget] = useState<Category | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
   const parentCategories = useMemo(
     () => categories.filter((c) => c.parentId == null && c.kind === activeKind),
     [categories, activeKind]
   );
+
+  const visibleCategoryIds = useMemo(() => {
+    const parentIds = new Set(parentCategories.map((p) => p.id));
+    const childIds = categories.filter((c) => c.parentId != null && parentIds.has(c.parentId)).map((c) => c.id);
+    return [...parentCategories.map((p) => p.id), ...childIds];
+  }, [categories, parentCategories]);
+
+  const selection = useMultiSelect(visibleCategoryIds);
 
   return (
     <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
@@ -325,17 +343,32 @@ export const CategoryManagerSection: React.FC<CategoryManagerSectionProps> = ({
         <div>
           <h2 className="text-lg font-bold text-slate-900">Kelola Kategori &amp; Sub-Kategori</h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Ubah nama, ikon, warna, atau hapus kategori pengeluaran dan pemasukan kapan saja.
+            Tap &amp; tahan kategori atau sub-kategori untuk memilih banyak sekaligus.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setFormState({ open: true, editing: null, parent: undefined })}
-          className="min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5"
-        >
-          <AddIcon size={15} />
-          <span>Kategori Baru</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {visibleCategoryIds.length > 0 && (
+            <button
+              type="button"
+              onClick={selection.toggleManualMode}
+              className={`min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors ${
+                selection.isSelectionMode
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {selection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setFormState({ open: true, editing: null, parent: undefined })}
+            className="min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+          >
+            <AddIcon size={15} />
+            <span>Kategori Baru</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl max-w-sm">
@@ -363,6 +396,18 @@ export const CategoryManagerSection: React.FC<CategoryManagerSectionProps> = ({
         </button>
       </div>
 
+      {selection.isSelectionMode && (
+        <BulkSelectionBar
+          selectedCount={selection.activeSelectedIds.length}
+          allSelected={selection.allSelected}
+          totalCount={visibleCategoryIds.length}
+          itemLabel="kategori"
+          onClear={selection.clearSelection}
+          onToggleSelectAll={selection.toggleSelectAll}
+          onDelete={() => setConfirmBulkDelete(true)}
+        />
+      )}
+
       {parentCategories.length === 0 ? (
         <p className="text-sm text-slate-500 py-4">
           Belum ada kategori {activeKind === 'EXPENSE' ? 'pengeluaran' : 'pemasukan'}.
@@ -371,12 +416,25 @@ export const CategoryManagerSection: React.FC<CategoryManagerSectionProps> = ({
         <div className="space-y-2.5">
           {parentCategories.map((parent) => {
             const subs = categories.filter((c) => c.parentId === parent.id);
+            const isParentSelected = selection.activeSelectedIds.includes(parent.id);
             return (
               <div
                 key={parent.id}
-                className="border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-slate-50/50"
+                className={`border rounded-xl p-3.5 space-y-2.5 transition-colors ${
+                  isParentSelected
+                    ? 'border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/30'
+                    : 'border-slate-200 bg-slate-50/50'
+                }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <SelectableContainer
+                  isSelectionMode={selection.isSelectionMode}
+                  isSelected={isParentSelected}
+                  onLongPress={() => selection.enterAndToggle(parent.id)}
+                  onToggleSelect={() => selection.toggleItem(parent.id)}
+                  className={`flex items-center justify-between gap-2 rounded-lg select-none ${
+                    selection.isSelectionMode ? 'cursor-pointer p-1 -m-1' : ''
+                  }`}
+                >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
                       style={{ backgroundColor: `${parent.colorHex}20`, color: parent.colorHex }}
@@ -391,74 +449,95 @@ export const CategoryManagerSection: React.FC<CategoryManagerSectionProps> = ({
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setFormState({ open: true, editing: null, parent })}
-                      className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-emerald-700 flex items-center gap-1"
-                    >
-                      <AddIcon size={12} />
-                      <span>Sub</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFormState({ open: true, editing: parent, parent: undefined })}
-                      aria-label={`Ubah kategori ${parent.name}`}
-                      className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-emerald-700 flex items-center justify-center"
-                    >
-                      <EditOutlineIcon />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(parent)}
-                      aria-label={`Hapus kategori ${parent.name}`}
-                      className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 flex items-center justify-center"
-                    >
-                      <DeleteOutlineIcon />
-                    </button>
-                  </div>
-                </div>
+                  {selection.isSelectionMode ? (
+                    <SelectionCheckIndicator isSelected={isParentSelected} />
+                  ) : (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setFormState({ open: true, editing: null, parent })}
+                        className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-emerald-700 flex items-center gap-1"
+                      >
+                        <AddIcon size={12} />
+                        <span>Sub</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormState({ open: true, editing: parent, parent: undefined })}
+                        aria-label={`Ubah kategori ${parent.name}`}
+                        className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-emerald-700 flex items-center justify-center"
+                      >
+                        <EditOutlineIcon />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(parent)}
+                        aria-label={`Hapus kategori ${parent.name}`}
+                        className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 flex items-center justify-center"
+                      >
+                        <DeleteOutlineIcon />
+                      </button>
+                    </div>
+                  )}
+                </SelectableContainer>
 
                 {subs.length > 0 && (
                   <div className="pl-6 space-y-1.5 pt-1 border-t border-slate-200/70">
-                    {subs.map((sub) => (
-                      <div
-                        key={sub.id}
-                        className="flex items-center justify-between gap-2 bg-white border border-slate-200/80 rounded-lg px-2.5 py-1.5"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            style={{ backgroundColor: `${sub.colorHex}20`, color: sub.colorHex }}
-                            className="h-6 w-6 rounded-full flex items-center justify-center shrink-0"
-                          >
-                            <CategorySvgIcon iconKey={sub.iconKey} size={13} />
-                          </span>
-                          <span className="text-xs sm:text-sm font-medium text-slate-800 truncate">
-                            {sub.name}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFormState({ open: true, editing: sub, parent })
-                            }
-                            aria-label={`Ubah sub-kategori ${sub.name}`}
-                            className="min-h-[32px] min-w-[32px] rounded-md text-slate-500 hover:text-emerald-700 hover:bg-slate-100 flex items-center justify-center"
-                          >
-                            <EditOutlineIcon />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(sub)}
-                            aria-label={`Hapus sub-kategori ${sub.name}`}
-                            className="min-h-[32px] min-w-[32px] rounded-md text-slate-400 hover:text-rose-700 hover:bg-rose-50 flex items-center justify-center"
-                          >
-                            <DeleteOutlineIcon />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                    {subs.map((sub) => {
+                      const isSubSelected = selection.activeSelectedIds.includes(sub.id);
+                      return (
+                        <SelectableContainer
+                          key={sub.id}
+                          isSelectionMode={selection.isSelectionMode}
+                          isSelected={isSubSelected}
+                          onLongPress={() => selection.enterAndToggle(sub.id)}
+                          onToggleSelect={() => selection.toggleItem(sub.id)}
+                          className={`flex items-center justify-between gap-2 border rounded-lg px-2.5 py-1.5 select-none transition-colors ${
+                            isSubSelected
+                              ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-500/30 cursor-pointer'
+                              : selection.isSelectionMode
+                              ? 'bg-white border-slate-200 hover:border-emerald-300 cursor-pointer'
+                              : 'bg-white border-slate-200/80'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              style={{ backgroundColor: `${sub.colorHex}20`, color: sub.colorHex }}
+                              className="h-6 w-6 rounded-full flex items-center justify-center shrink-0"
+                            >
+                              <CategorySvgIcon iconKey={sub.iconKey} size={13} />
+                            </span>
+                            <span className="text-xs sm:text-sm font-medium text-slate-800 truncate">
+                              {sub.name}
+                            </span>
+                          </div>
+                          {selection.isSelectionMode ? (
+                            <SelectionCheckIndicator isSelected={isSubSelected} />
+                          ) : (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFormState({ open: true, editing: sub, parent })
+                                }
+                                aria-label={`Ubah sub-kategori ${sub.name}`}
+                                className="min-h-[32px] min-w-[32px] rounded-md text-slate-500 hover:text-emerald-700 hover:bg-slate-100 flex items-center justify-center"
+                              >
+                                <EditOutlineIcon />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(sub)}
+                                aria-label={`Hapus sub-kategori ${sub.name}`}
+                                className="min-h-[32px] min-w-[32px] rounded-md text-slate-400 hover:text-rose-700 hover:bg-rose-50 flex items-center justify-center"
+                              >
+                                <DeleteOutlineIcon />
+                              </button>
+                            </div>
+                          )}
+                        </SelectableContainer>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -510,6 +589,23 @@ export const CategoryManagerSection: React.FC<CategoryManagerSectionProps> = ({
           }}
         />
       )}
+
+      <BulkDeleteConfirmModal
+        open={confirmBulkDelete && selection.activeSelectedIds.length > 0}
+        title={`Hapus ${selection.activeSelectedIds.length} Kategori?`}
+        message="Kategori yang dipilih (beserta sub-kategori di dalamnya) akan dihapus permanen. Catatan transaksi lama tetap aman."
+        count={selection.activeSelectedIds.length}
+        onCancel={() => setConfirmBulkDelete(false)}
+        onConfirm={() => {
+          if (onDeleteCategories) {
+            onDeleteCategories(selection.activeSelectedIds);
+          } else {
+            selection.activeSelectedIds.forEach((id) => onDeleteCategory(id));
+          }
+          selection.clearSelection();
+          setConfirmBulkDelete(false);
+        }}
+      />
     </section>
   );
 };

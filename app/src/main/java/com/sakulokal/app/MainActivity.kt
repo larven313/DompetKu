@@ -118,6 +118,7 @@ import com.sakulokal.app.ui.theme.DompetKuTheme
 import com.sakulokal.app.ui.transactions.QuickTransactionSheet
 import com.sakulokal.app.ui.transactions.TransactionsScreen
 import com.sakulokal.app.ui.transactions.TransactionsViewModel
+import com.sakulokal.app.ui.wallets.WalletsEvent
 import com.sakulokal.app.ui.wallets.WalletsScreen
 import com.sakulokal.app.ui.wallets.WalletsViewModel
 import dagger.hilt.android.AndroidEntryPoint
@@ -260,6 +261,34 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                     )
                     if (result == SnackbarResult.ActionPerformed) {
                         homeViewModel.undoDelete(event.transactionId)
+                    }
+                }
+                is HomeEvent.ShowUndoBulkDelete -> {
+                    val result = snackbarHostState.showSnackbar(
+                        message = event.message,
+                        actionLabel = "Urungkan",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        homeViewModel.undoBulkDelete(event.transactionIds)
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        walletsViewModel.events.collect { event ->
+            when (event) {
+                is WalletsEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+                is WalletsEvent.ShowUndoArchive -> {
+                    val result = snackbarHostState.showSnackbar(
+                        message = event.message,
+                        actionLabel = "Urungkan",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        walletsViewModel.undoDeleteWallets(event.walletIds)
                     }
                 }
             }
@@ -555,7 +584,8 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                     "DRAWER_${DrawerRoute.CATEGORIES.name}" -> DrawerCategoriesScreen(
                         categories = homeState.categories,
                         onSaveCategory = { category -> homeViewModel.saveCustomCategory(category) },
-                        onDeleteCategory = homeViewModel::deleteCategory
+                        onDeleteCategory = homeViewModel::deleteCategory,
+                        onDeleteCategories = homeViewModel::deleteCategories
                     )
 
                     "DRAWER_${DrawerRoute.RECURRING_AND_GOALS.name}" -> DrawerRecurringAndGoalsScreen(
@@ -569,7 +599,9 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         onRunDueNow = homeViewModel::runDueRecurringNow,
                         onSaveGoal = drawerViewModel::saveSavingsGoal,
                         onContributeGoal = drawerViewModel::contributeToSavingsGoal,
-                        onDeleteGoal = drawerViewModel::deleteSavingsGoal
+                        onDeleteGoal = drawerViewModel::deleteSavingsGoal,
+                        onDeleteRules = homeViewModel::deleteRecurringRules,
+                        onDeleteGoals = drawerViewModel::deleteSavingsGoals
                     )
 
                     "DRAWER_${DrawerRoute.DEBTS.name}" -> DrawerDebtsScreen(
@@ -578,19 +610,22 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         hideBalances = homeState.preferences.hideBalances,
                         onCreateDebt = drawerViewModel::createDebt,
                         onRecordPayment = drawerViewModel::recordDebtPayment,
-                        onDeleteDebt = drawerViewModel::deleteDebt
+                        onDeleteDebt = drawerViewModel::deleteDebt,
+                        onDeleteDebts = drawerViewModel::deleteDebts
                     )
 
                     "DRAWER_${DrawerRoute.BARCODE_CATALOG.name}" -> DrawerProductCatalogScreen(
                         items = drawerStateUi.productCatalog,
                         onSaveItem = drawerViewModel::saveProductCatalogItem,
-                        onDeleteItem = drawerViewModel::deleteProductCatalogItem
+                        onDeleteItem = drawerViewModel::deleteProductCatalogItem,
+                        onDeleteItems = drawerViewModel::deleteProductCatalogItems
                     )
 
                     "DRAWER_${DrawerRoute.NOTIFICATIONS.name}" -> DrawerNotificationAutomationScreen(
                         rules = drawerStateUi.notificationRules,
                         onSaveRule = drawerViewModel::saveNotificationRule,
-                        onDeleteRule = drawerViewModel::deleteNotificationRule
+                        onDeleteRule = drawerViewModel::deleteNotificationRule,
+                        onDeleteRules = drawerViewModel::deleteNotificationRules
                     )
 
                     "DRAWER_${DrawerRoute.IMPORT_EXPORT.name}" -> DrawerImportExportScreen(
@@ -647,7 +682,8 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                             currentTab = MainTab.PLANS
                         },
                         onEditTransaction = ::openEditTransactionSheet,
-                        onDeleteTransaction = homeViewModel::deleteTransaction
+                        onDeleteTransaction = homeViewModel::deleteTransaction,
+                        onDeleteTransactions = homeViewModel::deleteTransactions
                     )
 
                     MainTab.TRANSACTIONS.name -> TransactionsScreen(
@@ -660,14 +696,16 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         onResetFilters = transactionsViewModel::resetFilters,
                         onConfirmDraft = transactionsViewModel::confirmDraft,
                         onEditTransaction = ::openEditTransactionSheet,
-                        onDeleteTransaction = homeViewModel::deleteTransaction
+                        onDeleteTransaction = homeViewModel::deleteTransaction,
+                        onDeleteTransactions = homeViewModel::deleteTransactions
                     )
 
                     MainTab.WALLETS.name -> WalletsScreen(
                         state = walletsState,
                         onSaveWallet = walletsViewModel::saveWallet,
                         onReconcileWallet = walletsViewModel::reconcileWallet,
-                        onOpenQuickTransfer = { openNewTransactionSheet(type = TransactionType.TRANSFER) }
+                        onOpenQuickTransfer = { openNewTransactionSheet(type = TransactionType.TRANSFER) },
+                        onDeleteWallets = walletsViewModel::deleteWallets
                     )
 
                     else -> PlansOverviewScreen(
@@ -696,7 +734,8 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         onDeleteRule = homeViewModel::deleteRecurringRule,
                         onRunDueNow = homeViewModel::runDueRecurringNow,
                         onOpenNewTransaction = { openNewTransactionSheet() },
-                        onOpenSettings = { activeDrawerRoute = DrawerRoute.SETTINGS }
+                        onOpenSettings = { activeDrawerRoute = DrawerRoute.SETTINGS },
+                        onDeleteRules = homeViewModel::deleteRecurringRules
                     )
                 }
             }

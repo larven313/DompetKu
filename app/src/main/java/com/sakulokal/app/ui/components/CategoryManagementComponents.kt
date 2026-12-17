@@ -1,11 +1,14 @@
 package com.sakulokal.app.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,7 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -431,19 +437,44 @@ fun CategoryDeleteConfirmDialog(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CategoryManagementCard(
     categories: List<Category>,
     onSaveCategory: (Category) -> Unit,
     onDeleteCategory: (Long, String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDeleteCategories: (List<Long>) -> Unit = { ids ->
+        ids.forEach { id ->
+            val name = categories.firstOrNull { it.id == id }?.name ?: ""
+            onDeleteCategory(id, name)
+        }
+    }
 ) {
+    val haptic = LocalHapticFeedback.current
     var activeKind by remember { mutableStateOf(CategoryKind.EXPENSE) }
     var editorRequest by remember { mutableStateOf<ManagerEditorRequest?>(null) }
     var deletingCategory by remember { mutableStateOf<Category?>(null) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteDialog by remember { mutableStateOf(false) }
 
     val parentCategories = remember(categories, activeKind) {
         categories.filter { it.parentId == null && it.kind == activeKind }
+    }
+    val visibleCategoryIds = remember(categories, activeKind) {
+        val parentIds = categories.filter { it.parentId == null && it.kind == activeKind }.map { it.id }.toSet()
+        val childIds = categories.filter { it.parentId in parentIds }.map { it.id }.toSet()
+        parentIds + childIds
+    }
+    val activeSelectedIds = selectedIds.intersect(visibleCategoryIds)
+    val isSelectionMode = activeSelectedIds.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedIds = emptySet()
+    }
+
+    val toggleCategorySelection: (Long) -> Unit = { id ->
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
     }
 
     Card(modifier = modifier.fillMaxWidth()) {
@@ -462,20 +493,22 @@ fun CategoryManagementCard(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "Ubah nama, ikon, warna, atau hapus kategori dan sub-kategori.",
+                        text = "Ketuk tahan kategori atau sub-kategori untuk memilih banyak sekaligus.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                FilledTonalButton(
-                    onClick = { editorRequest = ManagerEditorRequest() },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Kategori", style = MaterialTheme.typography.labelMedium)
+                if (!isSelectionMode) {
+                    FilledTonalButton(
+                        onClick = { editorRequest = ManagerEditorRequest() },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Kategori", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
 
@@ -494,6 +527,19 @@ fun CategoryManagementCard(
                 ) {
                     Text("Pemasukan")
                 }
+            }
+
+            if (isSelectionMode) {
+                BulkSelectionActionBar(
+                    selectedCount = activeSelectedIds.size,
+                    totalCount = visibleCategoryIds.size,
+                    onClearSelection = { selectedIds = emptySet() },
+                    onToggleSelectAll = {
+                        val allSelected = activeSelectedIds.size == visibleCategoryIds.size
+                        selectedIds = if (allSelected) emptySet() else visibleCategoryIds
+                    },
+                    onDeleteSelected = { showBulkDeleteDialog = true }
+                )
             }
 
             if (parentCategories.isEmpty()) {
@@ -516,16 +562,39 @@ fun CategoryManagementCard(
                             categories.filter { it.parentId == parent.id }
                         }
                         val parentColor = CategoryIconCatalog.colorFromHex(parent.colorHex)
+                        val isParentSelected = parent.id in activeSelectedIds
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                            color = if (isParentSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            },
+                            border = if (isParentSelected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    toggleCategorySelection(parent.id)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                toggleCategorySelection(parent.id)
+                                            }
+                                        )
+                                        .padding(vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -560,36 +629,43 @@ fun CategoryManagementCard(
                                         )
                                     }
 
-                                    TextButton(
-                                        onClick = { editorRequest = ManagerEditorRequest(parentCategory = parent) },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                        modifier = Modifier.height(32.dp)
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(2.dp))
-                                        Text("Sub", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    IconButton(
-                                        onClick = { editorRequest = ManagerEditorRequest(initialCategory = parent) },
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Edit,
-                                            contentDescription = "Ubah ${parent.name}",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
+                                    if (isSelectionMode) {
+                                        Checkbox(
+                                            checked = isParentSelected,
+                                            onCheckedChange = null
                                         )
-                                    }
-                                    IconButton(
-                                        onClick = { deletingCategory = parent },
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.DeleteOutline,
-                                            contentDescription = "Hapus ${parent.name}",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                    } else {
+                                        TextButton(
+                                            onClick = { editorRequest = ManagerEditorRequest(parentCategory = parent) },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(2.dp))
+                                            Text("Sub", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        IconButton(
+                                            onClick = { editorRequest = ManagerEditorRequest(initialCategory = parent) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "Ubah ${parent.name}",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { deletingCategory = parent },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Hapus ${parent.name}",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
 
@@ -601,10 +677,37 @@ fun CategoryManagementCard(
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         children.forEach { child ->
                                             val childColor = CategoryIconCatalog.colorFromHex(child.colorHex)
+                                            val isChildSelected = child.id in activeSelectedIds
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(start = 16.dp),
+                                                    .padding(start = 16.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .then(
+                                                        if (isChildSelected) {
+                                                            Modifier
+                                                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+                                                                .border(
+                                                                    1.dp,
+                                                                    MaterialTheme.colorScheme.primary,
+                                                                    RoundedCornerShape(10.dp)
+                                                                )
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            if (isSelectionMode) {
+                                                                toggleCategorySelection(child.id)
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            toggleCategorySelection(child.id)
+                                                        }
+                                                    )
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
@@ -630,32 +733,39 @@ fun CategoryManagementCard(
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
                                                 )
-                                                IconButton(
-                                                    onClick = {
-                                                        editorRequest = ManagerEditorRequest(
-                                                            parentCategory = parent,
-                                                            initialCategory = child
+                                                if (isSelectionMode) {
+                                                    Checkbox(
+                                                        checked = isChildSelected,
+                                                        onCheckedChange = null
+                                                    )
+                                                } else {
+                                                    IconButton(
+                                                        onClick = {
+                                                            editorRequest = ManagerEditorRequest(
+                                                                parentCategory = parent,
+                                                                initialCategory = child
+                                                            )
+                                                        },
+                                                        modifier = Modifier.size(30.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Edit,
+                                                            contentDescription = "Ubah ${child.name}",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(16.dp)
                                                         )
-                                                    },
-                                                    modifier = Modifier.size(30.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Edit,
-                                                        contentDescription = "Ubah ${child.name}",
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                                IconButton(
-                                                    onClick = { deletingCategory = child },
-                                                    modifier = Modifier.size(30.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.DeleteOutline,
-                                                        contentDescription = "Hapus ${child.name}",
-                                                        tint = MaterialTheme.colorScheme.error,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { deletingCategory = child },
+                                                        modifier = Modifier.size(30.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.DeleteOutline,
+                                                            contentDescription = "Hapus ${child.name}",
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -695,6 +805,20 @@ fun CategoryManagementCard(
             onConfirm = {
                 onDeleteCategory(target.id, target.name)
                 deletingCategory = null
+            }
+        )
+    }
+
+    if (showBulkDeleteDialog && activeSelectedIds.isNotEmpty()) {
+        val count = activeSelectedIds.size
+        BulkDeleteConfirmDialog(
+            title = "Hapus $count Kategori?",
+            message = "Kategori yang dipilih (beserta sub-kategori di dalam kategori induk yang dipilih) akan dihapus permanen. Catatan transaksi lama tetap aman.",
+            onDismiss = { showBulkDeleteDialog = false },
+            onConfirm = {
+                onDeleteCategories(activeSelectedIds.toList())
+                selectedIds = emptySet()
+                showBulkDeleteDialog = false
             }
         )
     }

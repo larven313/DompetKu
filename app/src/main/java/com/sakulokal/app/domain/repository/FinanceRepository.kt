@@ -56,14 +56,18 @@ interface FinanceRepository {
     suspend fun ensureDefaultCategoriesSeeded()
     suspend fun saveCustomCategory(category: Category): Long
     suspend fun deleteCategory(categoryId: Long): Int
+    suspend fun deleteCategories(categoryIds: Collection<Long>): Int
 
     suspend fun saveWallet(wallet: Wallet): Long
+    suspend fun archiveWallets(walletIds: Collection<Long>): Int
+    suspend fun restoreArchivedWallets(walletIds: Collection<Long>): Int
     suspend fun reconcileWallet(walletId: Long, actualBalanceIdr: Long, note: String): Long
 
     suspend fun recordTransaction(transaction: Transaction): Long
     suspend fun saveRecurringRule(rule: RecurringRule): Long
     suspend fun toggleRecurringRuleActive(ruleId: Long, active: Boolean)
     suspend fun deleteRecurringRule(ruleId: Long)
+    suspend fun deleteRecurringRules(ruleIds: Collection<Long>): Int
     suspend fun processDueRecurringRules(nowMillis: Long = System.currentTimeMillis()): Int
 
     suspend fun saveBudgetSettings(settings: BudgetSettings)
@@ -72,6 +76,7 @@ interface FinanceRepository {
     suspend fun saveSavingsGoal(goal: SavingsGoalItem): Long
     suspend fun contributeToSavingsGoal(goalId: Long, amountIdr: Long, sourceWalletId: Long): Long
     suspend fun deleteSavingsGoal(goalId: Long)
+    suspend fun deleteSavingsGoals(goalIds: Collection<Long>): Int
 
     suspend fun createDebt(
         direction: DebtDirection,
@@ -90,17 +95,22 @@ interface FinanceRepository {
     ): Long
 
     suspend fun deleteDebt(debtId: Long)
+    suspend fun deleteDebts(debtIds: Collection<Long>): Int
 
     suspend fun saveProductCatalogItem(item: ProductCatalogItem): Long
     suspend fun deleteProductCatalogItem(id: Long)
+    suspend fun deleteProductCatalogItems(ids: Collection<Long>): Int
 
     suspend fun ensureDefaultNotificationRulesSeeded()
     suspend fun saveNotificationRule(rule: NotificationRuleItem): Long
     suspend fun deleteNotificationRule(ruleId: Long)
+    suspend fun deleteNotificationRules(ruleIds: Collection<Long>): Int
 
     suspend fun confirmDraftTransaction(transactionId: Long)
     suspend fun softDeleteTransaction(transactionId: Long): Transaction?
+    suspend fun softDeleteTransactions(transactionIds: Collection<Long>): List<Transaction>
     suspend fun restoreSoftDeletedTransaction(transactionId: Long): Boolean
+    suspend fun restoreSoftDeletedTransactions(transactionIds: Collection<Long>): Int
     suspend fun findByReceiptCode(receiptCode: String): Transaction?
 
     suspend fun mergeTopUpPairAsTransfer(

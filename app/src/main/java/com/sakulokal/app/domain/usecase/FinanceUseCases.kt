@@ -188,11 +188,25 @@ class SoftDeleteTransactionUseCase @Inject constructor(
         repository.softDeleteTransaction(transactionId)
 }
 
+class SoftDeleteTransactionsUseCase @Inject constructor(
+    private val repository: FinanceRepository
+) {
+    suspend operator fun invoke(transactionIds: Collection<Long>): List<Transaction> =
+        repository.softDeleteTransactions(transactionIds)
+}
+
 class RestoreTransactionUseCase @Inject constructor(
     private val repository: FinanceRepository
 ) {
     suspend operator fun invoke(transactionId: Long): Boolean =
         repository.restoreSoftDeletedTransaction(transactionId)
+}
+
+class RestoreTransactionsUseCase @Inject constructor(
+    private val repository: FinanceRepository
+) {
+    suspend operator fun invoke(transactionIds: Collection<Long>): Int =
+        repository.restoreSoftDeletedTransactions(transactionIds)
 }
 
 class FilterTransactionsUseCase @Inject constructor(

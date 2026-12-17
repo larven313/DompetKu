@@ -46,6 +46,12 @@ interface WalletDao {
     @Query("UPDATE wallets SET balanceIdr = balanceIdr + :deltaIdr, updatedAt = :updatedAt WHERE id = :walletId")
     suspend fun adjustBalance(walletId: Long, deltaIdr: Long, updatedAt: Long)
 
+    @Query("UPDATE wallets SET isArchived = 1, updatedAt = :updatedAt WHERE id IN (:ids)")
+    suspend fun archiveWallets(ids: List<Long>, updatedAt: Long): Int
+
+    @Query("UPDATE wallets SET isArchived = 0, updatedAt = :updatedAt WHERE id IN (:ids)")
+    suspend fun restoreArchivedWallets(ids: List<Long>, updatedAt: Long): Int
+
     @Query("DELETE FROM wallets")
     suspend fun deleteAll()
 }

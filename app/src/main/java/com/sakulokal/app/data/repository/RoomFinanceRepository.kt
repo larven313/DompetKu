@@ -315,12 +315,20 @@ class RoomFinanceRepository @Inject constructor(
         return savedId
     }
 
-    override suspend fun deleteCategory(categoryId: Long): Int {
+    override suspend fun deleteCategory(categoryId: Long): Int =
+        deleteCategories(listOf(categoryId))
+
+    override suspend fun deleteCategories(categoryIds: Collection<Long>): Int {
+        val targetSet = categoryIds.toSet()
+        if (targetSet.isEmpty()) return 0
+
         val deletedIds = database.withTransaction {
             val allCategories = categoryDao.getAll()
-            val target = allCategories.firstOrNull { it.id == categoryId } ?: return@withTransaction emptyList()
-            val childIds = allCategories.filter { it.parentId == target.id }.map { it.id }
-            val allToDelete = (listOf(target.id) + childIds).distinct()
+            val directTargets = allCategories.filter { it.id in targetSet }
+            if (directTargets.isEmpty()) return@withTransaction emptyList()
+            val directIds = directTargets.map { it.id }.toSet()
+            val childIds = allCategories.filter { it.parentId in directIds }.map { it.id }
+            val allToDelete = (directIds + childIds).distinct()
 
             recurringBillDao.clearSubCategories(allToDelete)
 
@@ -333,7 +341,10 @@ class RoomFinanceRepository @Inject constructor(
             if (childIds.isNotEmpty()) {
                 categoryDao.deleteByIds(childIds)
             }
-            categoryDao.deleteByIds(listOf(target.id))
+            val remainingParentIds = directIds.filterNot { it in childIds }
+            if (remainingParentIds.isNotEmpty()) {
+                categoryDao.deleteByIds(remainingParentIds)
+            }
             allToDelete
         }
 
@@ -372,6 +383,34 @@ class RoomFinanceRepository @Inject constructor(
             walletDao.update(normalizedWallet.toEntity())
             normalizedWallet.id
         }
+    }
+
+    override suspend fun archiveWallets(walletIds: Collection<Long>): Int = database.withTransaction {
+        val uniqueIds = walletIds.distinct()
+        if (uniqueIds.isEmpty()) return@withTransaction 0
+        val now = System.currentTimeMillis()
+        val affected = walletDao.archiveWallets(uniqueIds, now)
+        val prefs = preferenceDao.getPreferences()
+        if (prefs != null && prefs.defaultWalletId != null && prefs.defaultWalletId in uniqueIds) {
+            val nextDefault = walletDao.getAllWallets().firstOrNull { !it.isArchived }?.id
+            preferenceDao.upsert(prefs.copy(defaultWalletId = nextDefault))
+        }
+        affected
+    }
+
+    override suspend fun restoreArchivedWallets(walletIds: Collection<Long>): Int = database.withTransaction {
+        val uniqueIds = walletIds.distinct()
+        if (uniqueIds.isEmpty()) return@withTransaction 0
+        val now = System.currentTimeMillis()
+        val restored = walletDao.restoreArchivedWallets(uniqueIds, now)
+        val prefs = preferenceDao.getPreferences()
+        if (prefs != null && prefs.defaultWalletId == null) {
+            val firstActive = walletDao.getAllWallets().firstOrNull { !it.isArchived }?.id
+            if (firstActive != null) {
+                preferenceDao.upsert(prefs.copy(defaultWalletId = firstActive))
+            }
+        }
+        restored
     }
 
     override suspend fun reconcileWallet(walletId: Long, actualBalanceIdr: Long, note: String): Long =
@@ -462,9 +501,16 @@ class RoomFinanceRepository @Inject constructor(
     }
 
     override suspend fun deleteRecurringRule(ruleId: Long) {
+        deleteRecurringRules(listOf(ruleId))
+    }
+
+    override suspend fun deleteRecurringRules(ruleIds: Collection<Long>): Int {
+        val distinctIds = ruleIds.distinct()
+        if (distinctIds.isEmpty()) return 0
         database.withTransaction {
-            recurringBillDao.deleteById(ruleId)
+            distinctIds.forEach { recurringBillDao.deleteById(it) }
         }
+        return distinctIds.size
     }
 
     override suspend fun processDueRecurringRules(nowMillis: Long): Int = database.withTransaction {
@@ -581,7 +627,16 @@ class RoomFinanceRepository @Inject constructor(
     }
 
     override suspend fun deleteSavingsGoal(goalId: Long) {
-        database.withTransaction { savingsGoalDao.deleteById(goalId) }
+        deleteSavingsGoals(listOf(goalId))
+    }
+
+    override suspend fun deleteSavingsGoals(goalIds: Collection<Long>): Int {
+        val distinctIds = goalIds.distinct()
+        if (distinctIds.isEmpty()) return 0
+        database.withTransaction {
+            distinctIds.forEach { savingsGoalDao.deleteById(it) }
+        }
+        return distinctIds.size
     }
 
     override suspend fun createDebt(
@@ -693,7 +748,16 @@ class RoomFinanceRepository @Inject constructor(
     }
 
     override suspend fun deleteDebt(debtId: Long) {
-        database.withTransaction { debtDao.deleteDebtById(debtId) }
+        deleteDebts(listOf(debtId))
+    }
+
+    override suspend fun deleteDebts(debtIds: Collection<Long>): Int {
+        val distinctIds = debtIds.distinct()
+        if (distinctIds.isEmpty()) return 0
+        database.withTransaction {
+            distinctIds.forEach { debtDao.deleteDebtById(it) }
+        }
+        return distinctIds.size
     }
 
     override suspend fun saveProductCatalogItem(item: ProductCatalogItem): Long = database.withTransaction {
@@ -701,7 +765,16 @@ class RoomFinanceRepository @Inject constructor(
     }
 
     override suspend fun deleteProductCatalogItem(id: Long) {
-        database.withTransaction { automationDao.deleteProductById(id) }
+        deleteProductCatalogItems(listOf(id))
+    }
+
+    override suspend fun deleteProductCatalogItems(ids: Collection<Long>): Int {
+        val distinctIds = ids.distinct()
+        if (distinctIds.isEmpty()) return 0
+        database.withTransaction {
+            distinctIds.forEach { automationDao.deleteProductById(it) }
+        }
+        return distinctIds.size
     }
 
     override suspend fun ensureDefaultNotificationRulesSeeded() {
@@ -767,7 +840,16 @@ class RoomFinanceRepository @Inject constructor(
     }
 
     override suspend fun deleteNotificationRule(ruleId: Long) {
-        database.withTransaction { automationDao.deleteNotificationRuleById(ruleId) }
+        deleteNotificationRules(listOf(ruleId))
+    }
+
+    override suspend fun deleteNotificationRules(ruleIds: Collection<Long>): Int {
+        val distinctIds = ruleIds.distinct()
+        if (distinctIds.isEmpty()) return 0
+        database.withTransaction {
+            distinctIds.forEach { automationDao.deleteNotificationRuleById(it) }
+        }
+        return distinctIds.size
     }
 
     override suspend fun confirmDraftTransaction(transactionId: Long) {
@@ -784,33 +866,51 @@ class RoomFinanceRepository @Inject constructor(
     }
 
     override suspend fun softDeleteTransaction(transactionId: Long): Transaction? =
+        softDeleteTransactions(listOf(transactionId)).firstOrNull()
+
+    override suspend fun softDeleteTransactions(transactionIds: Collection<Long>): List<Transaction> =
         database.withTransaction {
-            val existing = transactionDao.getById(transactionId) ?: return@withTransaction null
-            if (existing.deletedAt != null) return@withTransaction null
+            val uniqueIds = transactionIds.distinct()
+            if (uniqueIds.isEmpty()) return@withTransaction emptyList()
             val now = System.currentTimeMillis()
-            val domain = existing.toDomain()
-            if (!existing.isDraft) {
-                AccountingRules.calculateWalletDeltas(domain).forEach { delta ->
-                    walletDao.adjustBalance(delta.walletId, -delta.deltaIdr, now)
+            val deleted = mutableListOf<Transaction>()
+            for (transactionId in uniqueIds) {
+                val existing = transactionDao.getById(transactionId) ?: continue
+                if (existing.deletedAt != null) continue
+                val domain = existing.toDomain()
+                if (!existing.isDraft) {
+                    AccountingRules.calculateWalletDeltas(domain).forEach { delta ->
+                        walletDao.adjustBalance(delta.walletId, -delta.deltaIdr, now)
+                    }
                 }
+                transactionDao.softDelete(transactionId, now)
+                deleted += domain
             }
-            transactionDao.softDelete(transactionId, now)
-            domain
+            deleted
         }
 
     override suspend fun restoreSoftDeletedTransaction(transactionId: Long): Boolean =
+        restoreSoftDeletedTransactions(listOf(transactionId)) > 0
+
+    override suspend fun restoreSoftDeletedTransactions(transactionIds: Collection<Long>): Int =
         database.withTransaction {
-            val existing = transactionDao.getById(transactionId) ?: return@withTransaction false
-            if (existing.deletedAt == null) return@withTransaction false
+            val uniqueIds = transactionIds.distinct()
+            if (uniqueIds.isEmpty()) return@withTransaction 0
             val now = System.currentTimeMillis()
-            transactionDao.restoreSoftDeleted(transactionId, now)
-            val restored = existing.copy(deletedAt = null).toDomain()
-            if (!restored.isDraft) {
-                AccountingRules.calculateWalletDeltas(restored).forEach { delta ->
-                    walletDao.adjustBalance(delta.walletId, delta.deltaIdr, now)
+            var restoredCount = 0
+            for (transactionId in uniqueIds) {
+                val existing = transactionDao.getById(transactionId) ?: continue
+                if (existing.deletedAt == null) continue
+                transactionDao.restoreSoftDeleted(transactionId, now)
+                val restored = existing.copy(deletedAt = null).toDomain()
+                if (!restored.isDraft) {
+                    AccountingRules.calculateWalletDeltas(restored).forEach { delta ->
+                        walletDao.adjustBalance(delta.walletId, delta.deltaIdr, now)
+                    }
                 }
+                restoredCount++
             }
-            true
+            restoredCount
         }
 
     override suspend fun findByReceiptCode(receiptCode: String): Transaction? =
@@ -876,6 +976,7 @@ class RoomFinanceRepository @Inject constructor(
             val now = System.currentTimeMillis()
 
             val walletsByName = walletDao.getAllWallets()
+                .filter { !it.isArchived }
                 .associateBy { it.name.trim().lowercase() }
                 .toMutableMap()
 
@@ -992,7 +1093,7 @@ class RoomFinanceRepository @Inject constructor(
 
             val prefs = preferenceDao.getPreferences() ?: AppPreferenceEntity()
             if (!prefs.onboardingCompleted || prefs.defaultWalletId == null) {
-                val firstWallet = walletDao.getAllWallets().firstOrNull()
+                val firstWallet = walletDao.getAllWallets().firstOrNull { !it.isArchived }
                 preferenceDao.upsert(
                     prefs.copy(
                         onboardingCompleted = true,

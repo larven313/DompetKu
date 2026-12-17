@@ -1,7 +1,10 @@
 package com.sakulokal.app.ui.wallets
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,12 +26,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +53,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,12 +75,19 @@ import com.sakulokal.app.ui.components.WalletBrandPickerDialog
 import com.sakulokal.app.ui.theme.RupiahVisualTransformation
 import com.sakulokal.app.ui.theme.nominalColorForPolarity
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+sealed interface WalletsEvent {
+    data class ShowUndoArchive(val walletIds: List<Long>, val message: String) : WalletsEvent
+    data class ShowMessage(val message: String) : WalletsEvent
+}
 
 data class WalletsUiState(
     val wallets: List<Wallet> = emptyList(),
@@ -93,6 +111,9 @@ class WalletsViewModel @Inject constructor(
         initialValue = WalletsUiState()
     )
 
+    private val _events = MutableSharedFlow<WalletsEvent>()
+    val events = _events.asSharedFlow()
+
     fun saveWallet(wallet: Wallet) {
         viewModelScope.launch { repository.saveWallet(wallet) }
     }
@@ -102,19 +123,57 @@ class WalletsViewModel @Inject constructor(
             reconcileWalletUseCase(walletId, actualBalanceIdr, note)
         }
     }
+
+    fun deleteWallets(walletIds: List<Long>) {
+        if (walletIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.archiveWallets(walletIds)
+            if (count > 0) {
+                _events.emit(
+                    WalletsEvent.ShowUndoArchive(
+                        walletIds = walletIds.distinct(),
+                        message = "$count dompet dihapus"
+                    )
+                )
+            }
+        }
+    }
+
+    fun undoDeleteWallets(walletIds: List<Long>) {
+        if (walletIds.isEmpty()) return
+        viewModelScope.launch {
+            val restored = repository.restoreArchivedWallets(walletIds)
+            if (restored > 0) {
+                _events.emit(WalletsEvent.ShowMessage("$restored dompet dipulihkan"))
+            }
+        }
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WalletsScreen(
     state: WalletsUiState,
     onSaveWallet: (Wallet) -> Unit,
     onReconcileWallet: (Long, Long, String) -> Unit,
     onOpenQuickTransfer: () -> Unit,
+    onDeleteWallets: (List<Long>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var editingWallet by remember { mutableStateOf<Wallet?>(null) }
     var showWalletEditor by remember { mutableStateOf(false) }
     var reconcileTarget by remember { mutableStateOf<Wallet?>(null) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+
+    val haptic = LocalHapticFeedback.current
+    val visibleWalletIds = remember(state.wallets) { state.wallets.map { it.id }.toSet() }
+    val activeSelectedIds = selectedIds.intersect(visibleWalletIds)
+    val isSelectionMode = activeSelectedIds.isNotEmpty()
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedIds = emptySet()
+    }
 
     val grouped = remember(state.wallets) {
         state.wallets.groupBy { it.type }
@@ -127,33 +186,85 @@ fun WalletsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Button(
-                    onClick = {
-                        editingWallet = null
-                        showWalletEditor = true
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+        if (isSelectionMode) {
+            item(key = "wallet_selection_bar") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Tambah Dompet")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(onClick = { selectedIds = emptySet() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Batal pilih")
+                        }
+                        Text(
+                            text = "${activeSelectedIds.size} dipilih",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val allSelected = activeSelectedIds.size == visibleWalletIds.size && visibleWalletIds.isNotEmpty()
+                        TextButton(
+                            onClick = {
+                                selectedIds = if (allSelected) emptySet() else visibleWalletIds
+                            }
+                        ) {
+                            Text(if (allSelected) "Kosongkan" else "Pilih Semua")
+                        }
+                        Button(
+                            onClick = { showBulkDeleteConfirm = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Hapus (${activeSelectedIds.size})")
+                        }
+                    }
                 }
-                OutlinedButton(
-                    onClick = onOpenQuickTransfer,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
+            }
+        } else {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.SwapHoriz, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Transfer")
+                    Button(
+                        onClick = {
+                            editingWallet = null
+                            showWalletEditor = true
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Tambah Dompet")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenQuickTransfer,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.Default.SwapHoriz, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Transfer")
+                    }
                 }
             }
         }
@@ -167,6 +278,7 @@ fun WalletsScreen(
                 )
             }
             items(walletsInGroup, key = { it.id }) { wallet ->
+                val isSelected = wallet.id in activeSelectedIds
                 val balanceNominal = NominalColorFormatter.formatSignedNominal(
                     signedAmountIdr = wallet.balanceIdr,
                     showPlusForPositive = false,
@@ -177,7 +289,37 @@ fun WalletsScreen(
                     else -> MaterialTheme.colorScheme.onSurface
                 }
 
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    colors = if (isSelected) {
+                        CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                        )
+                    } else {
+                        CardDefaults.cardColors()
+                    },
+                    border = if (isSelected) {
+                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(
+                            onClick = {
+                                if (isSelectionMode) {
+                                    selectedIds = if (isSelected) selectedIds - wallet.id else selectedIds + wallet.id
+                                } else {
+                                    editingWallet = wallet
+                                    showWalletEditor = true
+                                }
+                            },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                selectedIds = if (isSelected) selectedIds - wallet.id else selectedIds + wallet.id
+                            }
+                        )
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -221,28 +363,66 @@ fun WalletsScreen(
                             )
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    editingWallet = wallet
-                                    showWalletEditor = true
+                        if (isSelectionMode) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = null
+                            )
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        editingWallet = wallet
+                                        showWalletEditor = true
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit dompet"
+                                    )
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "Edit dompet"
-                                )
-                            }
-                            TextButton(onClick = { reconcileTarget = wallet }) {
-                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Sesuaikan")
+                                TextButton(onClick = { reconcileTarget = wallet }) {
+                                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Sesuaikan")
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showBulkDeleteConfirm && activeSelectedIds.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteConfirm = false },
+            title = { Text("Hapus ${activeSelectedIds.size} dompet?") },
+            text = {
+                Text("Dompet yang dipilih akan dihapus dari daftar dompet aktif dan ringkasan saldo. Riwayat transaksi lama tetap tersimpan.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val idsToDelete = activeSelectedIds.toList()
+                        showBulkDeleteConfirm = false
+                        selectedIds = emptySet()
+                        onDeleteWallets(idsToDelete)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkDeleteConfirm = false }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 
     if (showWalletEditor) {

@@ -52,6 +52,7 @@ export interface Wallet {
   dueDay?: number;
   accountLabel?: string;
   iconKey?: string;
+  isArchived?: boolean;
 }
 
 export interface Category {

@@ -1,8 +1,11 @@
 package com.sakulokal.app.ui.transactions
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -42,7 +46,10 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
@@ -51,6 +58,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -61,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +79,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -168,7 +179,7 @@ class TransactionsViewModel @Inject constructor(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TransactionsScreen(
     state: TransactionsUiState,
@@ -181,11 +192,30 @@ fun TransactionsScreen(
     onConfirmDraft: (Long) -> Unit,
     onEditTransaction: (TransactionWithDetails) -> Unit,
     onDeleteTransaction: (Long) -> Unit,
+    onDeleteTransactions: (List<Long>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var showDateFilterPopup by remember { mutableStateOf(false) }
     var showTypeCategoryPopup by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+
+    val haptic = LocalHapticFeedback.current
+    val currentVisibleIds = remember(selectedTab, state.posted, state.drafts) {
+        if (selectedTab == 0) state.posted.map { it.transaction.id }.toSet()
+        else state.drafts.map { it.transaction.id }.toSet()
+    }
+    val activeSelectedIds = selectedIds.intersect(currentVisibleIds)
+    val isSelectionMode = activeSelectedIds.isNotEmpty()
+
+    LaunchedEffect(selectedTab) {
+        selectedIds = emptySet()
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedIds = emptySet()
+    }
 
     val dateLabel = when (state.filter.datePreset) {
         DateFilterPreset.LAST_1_DAY -> "Hari Ini"
@@ -247,6 +277,58 @@ fun TransactionsScreen(
                 onClick = { selectedTab = 1 },
                 text = { Text("Antrean Draft (${state.drafts.size})") }
             )
+        }
+
+        if (isSelectionMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(onClick = { selectedIds = emptySet() }) {
+                        Icon(Icons.Default.Close, contentDescription = "Batal pilih")
+                    }
+                    Text(
+                        text = "${activeSelectedIds.size} dipilih",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    val allSelected = activeSelectedIds.size == currentVisibleIds.size && currentVisibleIds.isNotEmpty()
+                    TextButton(
+                        onClick = {
+                            selectedIds = if (allSelected) emptySet() else currentVisibleIds
+                        }
+                    ) {
+                        Text(if (allSelected) "Kosongkan" else "Pilih Semua")
+                    }
+                    Button(
+                        onClick = { showBulkDeleteConfirm = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Hapus (${activeSelectedIds.size})")
+                    }
+                }
+            }
         }
 
         Column(
@@ -407,11 +489,24 @@ fun TransactionsScreen(
                             )
                         }
                         items(itemsForDate, key = { it.transaction.id }) { item ->
+                            val txId = item.transaction.id
+                            val isSelected = txId in activeSelectedIds
                             TransactionRowItem(
                                 item = item,
                                 hideBalance = state.hideBalances,
-                                onClick = { onEditTransaction(item) },
-                                onDelete = { onDeleteTransaction(item.transaction.id) }
+                                isSelectionMode = isSelectionMode,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedIds = if (isSelected) selectedIds - txId else selectedIds + txId
+                                    } else {
+                                        onEditTransaction(item)
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedIds = if (isSelected) selectedIds - txId else selectedIds + txId
+                                },
+                                onDelete = { onDeleteTransaction(txId) }
                             )
                             HorizontalDivider()
                         }
@@ -424,13 +519,44 @@ fun TransactionsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(state.drafts, key = { it.transaction.id }) { draft ->
+                    val draftId = draft.transaction.id
+                    val isSelected = draftId in activeSelectedIds
                     val formattedDraft = NominalColorFormatter.formatTransactionNominal(
                         type = draft.transaction.type,
                         amountIdr = draft.transaction.amountIdr,
                         interestOrFeeIdr = draft.transaction.interestOrFeeIdr,
                         hideBalance = state.hideBalances
                     )
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        colors = if (isSelected) {
+                            CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            )
+                        } else {
+                            CardDefaults.cardColors()
+                        },
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        selectedIds = if (isSelected) selectedIds - draftId else selectedIds + draftId
+                                    } else {
+                                        onEditTransaction(draft)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedIds = if (isSelected) selectedIds - draftId else selectedIds + draftId
+                                }
+                            )
+                    ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -451,20 +577,28 @@ fun TransactionsScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = nominalColorForPolarity(formattedDraft.polarity)
                                 )
+                                if (isSelectionMode) {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = null
+                                    )
+                                }
                             }
                             Text(
                                 text = "${draft.sourceWallet.name} · ${draft.transaction.inputSource.name}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { onConfirmDraft(draft.transaction.id) }) {
-                                    Icon(Icons.Default.Check, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Konfirmasi & Catat")
-                                }
-                                OutlinedButton(onClick = { onEditTransaction(draft) }) {
-                                    Text("Ubah")
+                            if (!isSelectionMode) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { onConfirmDraft(draftId) }) {
+                                        Icon(Icons.Default.Check, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Konfirmasi & Catat")
+                                    }
+                                    OutlinedButton(onClick = { onEditTransaction(draft) }) {
+                                        Text("Ubah")
+                                    }
                                 }
                             }
                         }
@@ -472,6 +606,37 @@ fun TransactionsScreen(
                 }
             }
         }
+    }
+
+    if (showBulkDeleteConfirm && activeSelectedIds.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteConfirm = false },
+            title = { Text("Hapus ${activeSelectedIds.size} transaksi?") },
+            text = {
+                Text("Transaksi yang dipilih akan dihapus dan saldo dompet terkait akan disesuaikan otomatis.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val idsToDelete = activeSelectedIds.toList()
+                        showBulkDeleteConfirm = false
+                        selectedIds = emptySet()
+                        onDeleteTransactions(idsToDelete)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkDeleteConfirm = false }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 
     if (showDateFilterPopup) {

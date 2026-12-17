@@ -233,6 +233,7 @@ export function calculateSummary(transactions: Transaction[], wallets: Wallet[],
   let investments = 0;
   let creditLiability = 0;
   for (const w of wallets) {
+    if (w.isArchived) continue;
     if (w.type === 'INVESTMENT') investments += w.balanceIdr;
     else if (w.type === 'CREDIT_CARD') {
       if (w.balanceIdr < 0) creditLiability += -w.balanceIdr;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccountBalanceWalletIcon,
   AddIcon,
@@ -497,7 +497,23 @@ export default function App() {
     toDateInputValue(new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime())
   );
   const [exportCustomEndDate, setExportCustomEndDate] = useState<string>(() => toDateInputValue(Date.now()));
-  const [toast, setToast] = useState<{ message: string; undoTxId?: number } | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    undoTxId?: number;
+    undoTxIds?: number[];
+    undoWalletIds?: number[];
+  } | null>(null);
+  const [selectedTxIds, setSelectedTxIds] = useState<number[]>([]);
+  const [selectionModeEnabled, setSelectionModeEnabled] = useState(false);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [selectedWalletIds, setSelectedWalletIds] = useState<number[]>([]);
+  const [walletSelectionModeEnabled, setWalletSelectionModeEnabled] = useState(false);
+  const [bulkDeleteWalletsConfirmOpen, setBulkDeleteWalletsConfirmOpen] = useState(false);
+
+  const activeWallets = useMemo(
+    () => state.wallets.filter((w) => !w.isArchived),
+    [state.wallets]
+  );
 
   const exportDateRange = useMemo(
     () => resolveExportDateRange(exportRangePreset, exportCustomStartDate, exportCustomEndDate),
@@ -510,25 +526,39 @@ export default function App() {
   );
 
   useEffect(() => {
+    setSelectedTxIds([]);
+    setSelectionModeEnabled(false);
+    setBulkDeleteConfirmOpen(false);
+    setSelectedWalletIds([]);
+    setWalletSelectionModeEnabled(false);
+    setBulkDeleteWalletsConfirmOpen(false);
+  }, [activeTab, txSubTab]);
+
+  useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), toast.undoTxId ? 10_000 : 3_500);
+    const hasUndo = Boolean(
+      toast.undoTxId !== undefined ||
+        (toast.undoTxIds && toast.undoTxIds.length > 0) ||
+        (toast.undoWalletIds && toast.undoWalletIds.length > 0)
+    );
+    const timer = setTimeout(() => setToast(null), hasUndo ? 10_000 : 3_500);
     return () => clearTimeout(timer);
   }, [toast]);
 
   const summary = useMemo(
-    () => calculateSummary(state.transactions, state.wallets, state.preferences.cycleStartDay),
-    [state.transactions, state.wallets, state.preferences.cycleStartDay]
+    () => calculateSummary(state.transactions, activeWallets, state.preferences.cycleStartDay),
+    [state.transactions, activeWallets, state.preferences.cycleStartDay]
   );
 
   const budgetSummary = useMemo(
     () =>
       calculateBudgetSummary(
         state.transactions,
-        state.wallets,
+        activeWallets,
         state.categories,
         state.budgetSettings
       ),
-    [state.transactions, state.wallets, state.categories, state.budgetSettings]
+    [state.transactions, activeWallets, state.categories, state.budgetSettings]
   );
 
   // Jadwal harian 00:00 + cache anti-duplikat untuk Summarize AI Bulan Ini
@@ -816,6 +846,103 @@ export default function App() {
     setToast({ message: `Kategori "${target.name}" dihapus` });
   };
 
+  const handleDeleteCategories = (categoryIds: number[]) => {
+    if (categoryIds.length === 0) return;
+    const directSet = new Set(categoryIds);
+    const childIds = state.categories
+      .filter((c) => c.parentId != null && directSet.has(c.parentId))
+      .map((c) => c.id);
+    const deletedSet = new Set<number>([...directSet, ...childIds]);
+
+    setState((prev) => ({
+      ...prev,
+      categories: prev.categories.filter((c) => !deletedSet.has(c.id)),
+      transactions: prev.transactions.map((tx) => {
+        const hasDeletedSplit = tx.splits.some((sp) => deletedSet.has(sp.categoryId));
+        return {
+          ...tx,
+          categoryId: tx.categoryId != null && deletedSet.has(tx.categoryId) ? undefined : tx.categoryId,
+          subCategoryId:
+            tx.subCategoryId != null && deletedSet.has(tx.subCategoryId) ? undefined : tx.subCategoryId,
+          splits: hasDeletedSplit ? [] : tx.splits,
+        };
+      }),
+      recurringRules: prev.recurringRules.map((rule) => ({
+        ...rule,
+        categoryId:
+          rule.categoryId != null && deletedSet.has(rule.categoryId) ? undefined : rule.categoryId,
+        subCategoryId:
+          rule.subCategoryId != null && deletedSet.has(rule.subCategoryId) ? undefined : rule.subCategoryId,
+      })),
+      budgetSettings: {
+        ...prev.budgetSettings,
+        salaryCategoryId:
+          prev.budgetSettings.salaryCategoryId != null &&
+          deletedSet.has(prev.budgetSettings.salaryCategoryId)
+            ? null
+            : prev.budgetSettings.salaryCategoryId,
+        allocations: prev.budgetSettings.allocations.map((alloc) =>
+          alloc.categoryId != null && deletedSet.has(alloc.categoryId)
+            ? { ...alloc, categoryId: undefined }
+            : alloc
+        ),
+      },
+    }));
+
+    setFilterCategoryIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+    setToast({ message: `${categoryIds.length} kategori dihapus` });
+  };
+
+  const handleDeleteRecurringRules = (ruleIds: number[]) => {
+    if (ruleIds.length === 0) return;
+    const idSet = new Set(ruleIds);
+    setState((prev) => ({
+      ...prev,
+      recurringRules: prev.recurringRules.filter((r) => !idSet.has(r.id)),
+    }));
+    setToast({ message: `${ruleIds.length} jadwal berulang dihapus` });
+  };
+
+  const handleDeleteSavingsGoals = (goalIds: number[]) => {
+    if (goalIds.length === 0) return;
+    const idSet = new Set(goalIds);
+    setState((prev) => ({
+      ...prev,
+      savingsGoals: prev.savingsGoals.filter((g) => !idSet.has(g.id)),
+    }));
+    setToast({ message: `${goalIds.length} target tabungan dihapus` });
+  };
+
+  const handleDeleteDebts = (debtIds: number[]) => {
+    if (debtIds.length === 0) return;
+    const idSet = new Set(debtIds);
+    setState((prev) => ({
+      ...prev,
+      debts: prev.debts.filter((d) => !idSet.has(d.id)),
+    }));
+    setToast({ message: `${debtIds.length} catatan utang/piutang dihapus` });
+  };
+
+  const handleDeleteProducts = (ids: number[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setState((prev) => ({
+      ...prev,
+      productCatalog: prev.productCatalog.filter((i) => !idSet.has(i.id)),
+    }));
+    setToast({ message: `${ids.length} produk dihapus dari katalog` });
+  };
+
+  const handleDeleteNotificationRules = (ids: number[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setState((prev) => ({
+      ...prev,
+      notificationRules: prev.notificationRules.filter((r) => !idSet.has(r.id)),
+    }));
+    setToast({ message: `${ids.length} aturan notifikasi dihapus` });
+  };
+
   const handleRunDueRecurring = () => {
     const now = Date.now();
     let createdCount = 0;
@@ -897,6 +1024,38 @@ export default function App() {
     setToast({ message: 'Transaksi dihapus', undoTxId: txId });
   };
 
+  const handleBulkSoftDelete = (txIds: number[]) => {
+    const uniqueIds = Array.from(new Set(txIds));
+    if (uniqueIds.length === 0) return;
+    const idSet = new Set(uniqueIds);
+    const deletedIds: number[] = [];
+    const now = Date.now();
+    setState((prev) => {
+      let wallets = prev.wallets;
+      const nextTransactions = prev.transactions.map((t) => {
+        if (!idSet.has(t.id) || t.deletedAt) return t;
+        deletedIds.push(t.id);
+        wallets = applyWalletDeltas(wallets, calculateWalletDeltas(t), -1);
+        return { ...t, deletedAt: now };
+      });
+      if (deletedIds.length === 0) return prev;
+      return {
+        ...prev,
+        wallets,
+        transactions: nextTransactions,
+      };
+    });
+    setSelectedTxIds([]);
+    setSelectionModeEnabled(false);
+    setBulkDeleteConfirmOpen(false);
+    if (uniqueIds.length > 0) {
+      setToast({
+        message: `${uniqueIds.length} transaksi dihapus`,
+        undoTxIds: uniqueIds,
+      });
+    }
+  };
+
   const handleUndoDelete = (txId: number) => {
     setState((prev) => {
       const target = prev.transactions.find((t) => t.id === txId && t.deletedAt);
@@ -910,6 +1069,76 @@ export default function App() {
       };
     });
     setToast({ message: 'Transaksi dipulihkan' });
+  };
+
+  const handleUndoBulkDelete = (txIds: number[]) => {
+    const idSet = new Set(txIds);
+    if (idSet.size === 0) return;
+    setState((prev) => {
+      let wallets = prev.wallets;
+      let restoredAny = false;
+      const nextTransactions = prev.transactions.map((t) => {
+        if (!idSet.has(t.id) || !t.deletedAt) return t;
+        restoredAny = true;
+        const restored: Transaction = { ...t, deletedAt: null };
+        wallets = applyWalletDeltas(wallets, calculateWalletDeltas(restored), 1);
+        return restored;
+      });
+      if (!restoredAny) return prev;
+      return {
+        ...prev,
+        wallets,
+        transactions: nextTransactions,
+      };
+    });
+    setToast({ message: `${txIds.length} transaksi dipulihkan` });
+  };
+
+  const handleArchiveWallets = (walletIds: number[]) => {
+    const uniqueIds = Array.from(new Set(walletIds));
+    if (uniqueIds.length === 0) return;
+    const idSet = new Set(uniqueIds);
+    setState((prev) => {
+      const nextWallets = prev.wallets.map((w) => (idSet.has(w.id) ? { ...w, isArchived: true } : w));
+      const remainingActive = nextWallets.filter((w) => !w.isArchived);
+      const nextDefault =
+        prev.preferences.defaultWalletId != null && idSet.has(prev.preferences.defaultWalletId)
+          ? remainingActive[0]?.id ?? null
+          : prev.preferences.defaultWalletId;
+      return {
+        ...prev,
+        wallets: nextWallets,
+        preferences: {
+          ...prev.preferences,
+          defaultWalletId: nextDefault,
+        },
+      };
+    });
+    setSelectedWalletIds([]);
+    setWalletSelectionModeEnabled(false);
+    setBulkDeleteWalletsConfirmOpen(false);
+    setToast({
+      message: `${uniqueIds.length} dompet dihapus`,
+      undoWalletIds: uniqueIds,
+    });
+  };
+
+  const handleUndoArchiveWallets = (walletIds: number[]) => {
+    const idSet = new Set(walletIds);
+    if (idSet.size === 0) return;
+    setState((prev) => {
+      const nextWallets = prev.wallets.map((w) => (idSet.has(w.id) ? { ...w, isArchived: false } : w));
+      const firstActive = nextWallets.find((w) => !w.isArchived)?.id ?? null;
+      return {
+        ...prev,
+        wallets: nextWallets,
+        preferences: {
+          ...prev.preferences,
+          defaultWalletId: prev.preferences.defaultWalletId ?? firstActive,
+        },
+      };
+    });
+    setToast({ message: `${walletIds.length} dompet dipulihkan` });
   };
 
   const handleConfirmDraft = (txId: number) => {
@@ -1377,41 +1606,109 @@ export default function App() {
               />
 
               <section className="bg-white border border-slate-200 rounded-2xl p-5">
-                <div className="flex items-center justify-between mb-3">
-                  <h2 className="text-base font-semibold text-slate-900">Transaksi Terbaru</h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTxSubTab('history');
-                      setActiveTab('transactions');
-                    }}
-                    className="text-xs font-semibold text-emerald-700 hover:underline min-h-[40px] px-2"
-                  >
-                    Lihat Semua
-                  </button>
-                </div>
+                {(() => {
+                  const recentList = postedTransactions.slice(0, 6);
+                  const visibleRecentIds = recentList.map((t) => t.id);
+                  const activeRecentSelected = selectedTxIds.filter((id) => visibleRecentIds.includes(id));
+                  const recentSelectionActive = selectionModeEnabled || activeRecentSelected.length > 0;
+                  const allRecentSelected =
+                    visibleRecentIds.length > 0 && activeRecentSelected.length === visibleRecentIds.length;
+                  return (
+                    <>
+                      <div className="flex items-center justify-between mb-3">
+                        <h2 className="text-base font-semibold text-slate-900">Transaksi Terbaru</h2>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTxSubTab('history');
+                            setActiveTab('transactions');
+                          }}
+                          className="text-xs font-semibold text-emerald-700 hover:underline min-h-[40px] px-2"
+                        >
+                          Lihat Semua
+                        </button>
+                      </div>
 
-                {postedTransactions.length === 0 ? (
-                  <p className="text-sm text-slate-500 py-6">
-                    Belum ada transaksi tercatat. Ketuk tombol + di bawah untuk memulai.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {postedTransactions.slice(0, 6).map((tx) => (
-                      <TransactionItemRow
-                        key={tx.id}
-                        tx={tx}
-                        wallets={state.wallets}
-                        categories={state.categories}
-                        hideBalance={state.preferences.hideBalances}
-                        onEdit={() =>
-                          setModalConfig({ open: true, editingTx: tx, initialType: tx.type, openScan: false })
-                        }
-                        onDelete={() => handleSoftDelete(tx.id)}
-                      />
-                    ))}
-                  </div>
-                )}
+                      {recentSelectionActive && (
+                        <div className="mb-3 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedTxIds([]);
+                                setSelectionModeEnabled(false);
+                              }}
+                              className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-emerald-100"
+                            >
+                              Batal
+                            </button>
+                            <span className="text-xs font-semibold text-emerald-950">
+                              {activeRecentSelected.length} dipilih
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedTxIds(allRecentSelected ? [] : visibleRecentIds)
+                              }
+                              className="min-h-[36px] px-3 rounded-lg text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              {allRecentSelected ? 'Kosongkan' : 'Pilih Semua'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={activeRecentSelected.length === 0}
+                              onClick={() => {
+                                setSelectedTxIds(activeRecentSelected);
+                                setBulkDeleteConfirmOpen(true);
+                              }}
+                              className="min-h-[36px] px-3 rounded-lg bg-[#DC2626] disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1"
+                            >
+                              <DeleteOutlineIcon />
+                              <span>Hapus ({activeRecentSelected.length})</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {postedTransactions.length === 0 ? (
+                        <p className="text-sm text-slate-500 py-6">
+                          Belum ada transaksi tercatat. Ketuk tombol + di bawah untuk memulai.
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {recentList.map((tx) => {
+                            const isSelected = activeRecentSelected.includes(tx.id);
+                            const toggleItem = () => {
+                              setSelectionModeEnabled(true);
+                              setSelectedTxIds((prev) =>
+                                prev.includes(tx.id) ? prev.filter((id) => id !== tx.id) : [...prev, tx.id]
+                              );
+                            };
+                            return (
+                              <TransactionItemRow
+                                key={tx.id}
+                                tx={tx}
+                                wallets={state.wallets}
+                                categories={state.categories}
+                                hideBalance={state.preferences.hideBalances}
+                                isSelectionMode={recentSelectionActive}
+                                isSelected={isSelected}
+                                onLongPress={toggleItem}
+                                onToggleSelect={toggleItem}
+                                onEdit={() =>
+                                  setModalConfig({ open: true, editingTx: tx, initialType: tx.type, openScan: false })
+                                }
+                                onDelete={() => handleSoftDelete(tx.id)}
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </section>
             </div>
 
@@ -1428,7 +1725,7 @@ export default function App() {
                   </button>
                 </div>
                 <div className="divide-y divide-slate-100">
-                  {state.wallets.map((w) => (
+                  {activeWallets.map((w) => (
                     <div key={w.id} className="py-3 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <WalletBrandBadge name={w.name} type={w.type} iconKey={w.iconKey} size={38} />
@@ -1471,7 +1768,13 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'transactions' && (
+        {activeTab === 'transactions' && (() => {
+          const visibleTxIds = filteredTransactions.map((t) => t.id);
+          const activeSelectedIds = selectedTxIds.filter((id) => visibleTxIds.includes(id));
+          const isSelectionMode = selectionModeEnabled || activeSelectedIds.length > 0;
+          const allVisibleSelected =
+            visibleTxIds.length > 0 && activeSelectedIds.length === visibleTxIds.length;
+          return (
           <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
@@ -1494,16 +1797,79 @@ export default function App() {
                   Antrean Draft ({draftTransactions.length})
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setModalConfig({ open: true, editingTx: null, initialType: 'EXPENSE', openScan: false })
-                }
-                className="min-h-[44px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
-              >
-                Tambah Transaksi
-              </button>
+              <div className="flex items-center gap-2">
+                {filteredTransactions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isSelectionMode) {
+                        setSelectedTxIds([]);
+                        setSelectionModeEnabled(false);
+                      } else {
+                        setSelectionModeEnabled(true);
+                      }
+                    }}
+                    className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                      isSelectionMode
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setModalConfig({ open: true, editingTx: null, initialType: 'EXPENSE', openScan: false })
+                  }
+                  className="min-h-[44px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  Tambah Transaksi
+                </button>
+              </div>
             </div>
+
+            {isSelectionMode && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTxIds([]);
+                      setSelectionModeEnabled(false);
+                    }}
+                    className="min-h-[38px] px-3 rounded-lg text-xs font-semibold text-slate-700 hover:bg-emerald-100"
+                  >
+                    Batal
+                  </button>
+                  <span className="text-xs font-semibold text-emerald-950">
+                    {activeSelectedIds.length} transaksi dipilih
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTxIds(allVisibleSelected ? [] : visibleTxIds)}
+                    className="min-h-[38px] px-3 rounded-lg text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    {allVisibleSelected ? 'Kosongkan' : 'Pilih Semua'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={activeSelectedIds.length === 0}
+                    onClick={() => {
+                      setSelectedTxIds(activeSelectedIds);
+                      setBulkDeleteConfirmOpen(true);
+                    }}
+                    className="min-h-[38px] px-3.5 rounded-lg bg-[#DC2626] disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <DeleteOutlineIcon />
+                    <span>Hapus ({activeSelectedIds.length})</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Filter ringkas: pencarian + chip waktu (termasuk Sepanjang Masa) & Tipe/Kategori */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
@@ -1613,36 +1979,76 @@ export default function App() {
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {filteredTransactions.map((tx) => (
-                  <div key={tx.id} className="py-1">
-                    <TransactionItemRow
-                      tx={tx}
-                      wallets={state.wallets}
-                      categories={state.categories}
-                      hideBalance={state.preferences.hideBalances}
-                      onEdit={() =>
-                        setModalConfig({ open: true, editingTx: tx, initialType: tx.type, openScan: false })
-                      }
-                      onDelete={() => handleSoftDelete(tx.id)}
-                      onConfirmDraft={tx.isDraft ? () => handleConfirmDraft(tx.id) : undefined}
-                    />
-                  </div>
-                ))}
+                {filteredTransactions.map((tx) => {
+                  const isSelected = activeSelectedIds.includes(tx.id);
+                  const toggleItem = () => {
+                    setSelectionModeEnabled(true);
+                    setSelectedTxIds((prev) =>
+                      prev.includes(tx.id) ? prev.filter((id) => id !== tx.id) : [...prev, tx.id]
+                    );
+                  };
+                  return (
+                    <div key={tx.id} className="py-1">
+                      <TransactionItemRow
+                        tx={tx}
+                        wallets={state.wallets}
+                        categories={state.categories}
+                        hideBalance={state.preferences.hideBalances}
+                        isSelectionMode={isSelectionMode}
+                        isSelected={isSelected}
+                        onLongPress={toggleItem}
+                        onToggleSelect={toggleItem}
+                        onEdit={() =>
+                          setModalConfig({ open: true, editingTx: tx, initialType: tx.type, openScan: false })
+                        }
+                        onDelete={() => handleSoftDelete(tx.id)}
+                        onConfirmDraft={tx.isDraft ? () => handleConfirmDraft(tx.id) : undefined}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
-        )}
+          );
+        })()}
 
-        {activeTab === 'wallets' && (
+        {activeTab === 'wallets' && (() => {
+          const visibleWalletIds = activeWallets.map((w) => w.id);
+          const activeSelectedWalletIds = selectedWalletIds.filter((id) => visibleWalletIds.includes(id));
+          const isWalletSelectionMode = walletSelectionModeEnabled || activeSelectedWalletIds.length > 0;
+          const allWalletsSelected =
+            visibleWalletIds.length > 0 && activeSelectedWalletIds.length === visibleWalletIds.length;
+          return (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-xl font-bold text-slate-900">Dompet &amp; Transfer</h1>
                 <p className="text-sm text-slate-500">
-                  Ikon brand terdeteksi otomatis dari nama dompet atau dapat dipilih manual.
+                  Ketuk kartu untuk edit, atau tap &amp; tahan untuk memilih dompet yang ingin dihapus.
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {activeWallets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isWalletSelectionMode) {
+                        setSelectedWalletIds([]);
+                        setWalletSelectionModeEnabled(false);
+                      } else {
+                        setWalletSelectionModeEnabled(true);
+                      }
+                    }}
+                    className={`min-h-[44px] px-3.5 rounded-xl border text-sm font-semibold transition-colors ${
+                      isWalletSelectionMode
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {isWalletSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setWalletFormModal({ open: true, editing: null })}
@@ -1663,50 +2069,74 @@ export default function App() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {state.wallets.map((wallet) => (
-                <div
-                  key={wallet.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-5 flex items-start justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3.5 min-w-0">
-                    <WalletBrandBadge
-                      name={wallet.name}
-                      type={wallet.type}
-                      iconKey={wallet.iconKey}
-                      size={46}
-                    />
-                    <div className="space-y-0.5 min-w-0">
-                      <p className="text-xs text-slate-500">{WALLET_GROUP_LABELS[wallet.type]}</p>
-                      <h3 className="text-base font-semibold text-slate-900 truncate">{wallet.name}</h3>
-                      <p className="text-xl font-bold font-mono-num text-slate-900 pt-1">
-                        {maskRupiah(wallet.balanceIdr)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setWalletFormModal({ open: true, editing: wallet })}
-                      aria-label={`Ubah ${wallet.name}`}
-                      className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
-                    >
-                      <EditOutlineIcon />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReconcileTarget(wallet)}
-                      className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
-                    >
-                      <TuneIcon />
-                      <span>Sesuaikan</span>
-                    </button>
-                  </div>
+            {isWalletSelectionMode && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedWalletIds([]);
+                      setWalletSelectionModeEnabled(false);
+                    }}
+                    className="min-h-[38px] px-3 rounded-lg text-xs font-semibold text-slate-700 hover:bg-emerald-100"
+                  >
+                    Batal
+                  </button>
+                  <span className="text-xs font-semibold text-emerald-950">
+                    {activeSelectedWalletIds.length} dompet dipilih
+                  </span>
                 </div>
-              ))}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedWalletIds(allWalletsSelected ? [] : visibleWalletIds)}
+                    className="min-h-[38px] px-3 rounded-lg text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    {allWalletsSelected ? 'Kosongkan' : 'Pilih Semua'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={activeSelectedWalletIds.length === 0}
+                    onClick={() => {
+                      setSelectedWalletIds(activeSelectedWalletIds);
+                      setBulkDeleteWalletsConfirmOpen(true);
+                    }}
+                    className="min-h-[38px] px-3.5 rounded-lg bg-[#DC2626] disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <DeleteOutlineIcon />
+                    <span>Hapus ({activeSelectedWalletIds.length})</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {activeWallets.map((wallet) => {
+                const isSelected = activeSelectedWalletIds.includes(wallet.id);
+                const toggleWallet = () => {
+                  setWalletSelectionModeEnabled(true);
+                  setSelectedWalletIds((prev) =>
+                    prev.includes(wallet.id) ? prev.filter((id) => id !== wallet.id) : [...prev, wallet.id]
+                  );
+                };
+                return (
+                  <WalletCardItem
+                    key={wallet.id}
+                    wallet={wallet}
+                    formattedBalance={maskRupiah(wallet.balanceIdr)}
+                    isSelectionMode={isWalletSelectionMode}
+                    isSelected={isSelected}
+                    onLongPress={toggleWallet}
+                    onToggleSelect={toggleWallet}
+                    onEdit={() => setWalletFormModal({ open: true, editing: wallet })}
+                    onReconcile={() => setReconcileTarget(wallet)}
+                  />
+                );
+              })}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {activeTab === 'plans' && (
           <div className="space-y-4">
@@ -1740,7 +2170,7 @@ export default function App() {
                 settings={state.budgetSettings}
                 budgetSummary={budgetSummary}
                 categories={state.categories}
-                wallets={state.wallets}
+                wallets={activeWallets}
                 hideBalances={state.preferences.hideBalances}
                 onSaveSettings={(nextBudgetSettings) => {
                   setState((p) => ({ ...p, budgetSettings: nextBudgetSettings }));
@@ -1781,7 +2211,7 @@ export default function App() {
               <RecurringAndGoalsSection
                 recurringRules={state.recurringRules}
                 savingsGoals={state.savingsGoals}
-                wallets={state.wallets}
+                wallets={activeWallets}
                 hideBalances={state.preferences.hideBalances}
                 onToggleRule={(ruleId, active) =>
                   setState((p) => ({
@@ -1797,6 +2227,7 @@ export default function App() {
                     recurringRules: p.recurringRules.filter((r) => r.id !== ruleId),
                   }))
                 }
+                onDeleteRules={handleDeleteRecurringRules}
                 onRunDueRecurring={handleRunDueRecurring}
                 onOpenNewRecurringTx={() =>
                   setModalConfig({ open: true, editingTx: null, initialType: 'EXPENSE', openScan: false })
@@ -1827,6 +2258,7 @@ export default function App() {
                     savingsGoals: p.savingsGoals.filter((g) => g.id !== goalId),
                   }))
                 }
+                onDeleteGoals={handleDeleteSavingsGoals}
               />
             )}
           </div>
@@ -1851,6 +2283,7 @@ export default function App() {
                 onCreateCategory={handleCreateCategory}
                 onUpdateCategory={handleUpdateCategory}
                 onDeleteCategory={handleDeleteCategory}
+                onDeleteCategories={handleDeleteCategories}
               />
             )}
 
@@ -1858,7 +2291,7 @@ export default function App() {
               <RecurringAndGoalsSection
                 recurringRules={state.recurringRules}
                 savingsGoals={state.savingsGoals}
-                wallets={state.wallets}
+                wallets={activeWallets}
                 hideBalances={state.preferences.hideBalances}
                 onToggleRule={(ruleId, active) =>
                   setState((p) => ({
@@ -1874,6 +2307,7 @@ export default function App() {
                     recurringRules: p.recurringRules.filter((r) => r.id !== ruleId),
                   }))
                 }
+                onDeleteRules={handleDeleteRecurringRules}
                 onRunDueRecurring={handleRunDueRecurring}
                 onOpenNewRecurringTx={() =>
                   setModalConfig({ open: true, editingTx: null, initialType: 'EXPENSE', openScan: false })
@@ -1904,13 +2338,14 @@ export default function App() {
                     savingsGoals: p.savingsGoals.filter((g) => g.id !== goalId),
                   }))
                 }
+                onDeleteGoals={handleDeleteSavingsGoals}
               />
             )}
 
             {activeDrawerRoute === 'debts' && (
               <DebtBookSection
                 debts={state.debts}
-                wallets={state.wallets}
+                wallets={activeWallets}
                 hideBalances={state.preferences.hideBalances}
                 onAddDebt={(item, walletId) => {
                   setState((p) => {
@@ -1984,6 +2419,7 @@ export default function App() {
                 onDeleteDebt={(debtId) =>
                   setState((p) => ({ ...p, debts: p.debts.filter((d) => d.id !== debtId) }))
                 }
+                onDeleteDebts={handleDeleteDebts}
               />
             )}
 
@@ -2004,13 +2440,14 @@ export default function App() {
                     productCatalog: p.productCatalog.filter((i) => i.id !== id),
                   }))
                 }
+                onDeleteProducts={handleDeleteProducts}
               />
             )}
 
             {activeDrawerRoute === 'notifications' && (
               <NotificationParserSection
                 rules={state.notificationRules}
-                wallets={state.wallets}
+                wallets={activeWallets}
                 onToggleRule={(id, enabled) =>
                   setState((p) => ({
                     ...p,
@@ -2033,6 +2470,7 @@ export default function App() {
                     notificationRules: p.notificationRules.filter((r) => r.id !== id),
                   }))
                 }
+                onDeleteRules={handleDeleteNotificationRules}
                 onCreateDraftFromTest={(amountIdr, note, walletId, direction) => {
                   setState((p) => ({
                     ...p,
@@ -2711,6 +3149,68 @@ export default function App() {
         </div>
       )}
 
+      {bulkDeleteConfirmOpen && selectedTxIds.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-sm p-5 space-y-4 shadow-xl">
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-slate-900">
+                Hapus {selectedTxIds.length} transaksi?
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Transaksi yang dipilih akan dihapus dan saldo dompet terkait akan disesuaikan otomatis.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkDeleteConfirmOpen(false)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBulkSoftDelete(selectedTxIds)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-semibold"
+              >
+                Hapus ({selectedTxIds.length})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {bulkDeleteWalletsConfirmOpen && selectedWalletIds.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-sm p-5 space-y-4 shadow-xl">
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-slate-900">
+                Hapus {selectedWalletIds.length} dompet?
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Dompet yang dipilih akan dihapus dari daftar dompet aktif dan ringkasan saldo. Riwayat transaksi lama tetap tersimpan.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkDeleteWalletsConfirmOpen(false)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => handleArchiveWallets(selectedWalletIds)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-semibold"
+              >
+                Hapus ({selectedWalletIds.length})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-4 text-sm">
           <span>{toast.message}</span>
@@ -2723,12 +3223,30 @@ export default function App() {
               Urungkan
             </button>
           )}
+          {toast.undoTxIds && toast.undoTxIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleUndoBulkDelete(toast.undoTxIds!)}
+              className="text-emerald-400 font-semibold hover:underline"
+            >
+              Urungkan
+            </button>
+          )}
+          {toast.undoWalletIds && toast.undoWalletIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleUndoArchiveWallets(toast.undoWalletIds!)}
+              className="text-emerald-400 font-semibold hover:underline"
+            >
+              Urungkan
+            </button>
+          )}
         </div>
       )}
 
       {modalConfig.open && (
         <QuickTransactionModal
-          wallets={state.wallets}
+          wallets={activeWallets}
           categories={state.categories}
           defaultWalletId={state.preferences.defaultWalletId}
           initialTransaction={modalConfig.editingTx}
@@ -2829,15 +3347,45 @@ const TransactionItemRow: React.FC<{
   wallets: Wallet[];
   categories: Category[];
   hideBalance: boolean;
+  isSelectionMode?: boolean;
+  isSelected?: boolean;
+  onLongPress?: () => void;
+  onToggleSelect?: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onConfirmDraft?: () => void;
-}> = ({ tx, wallets, categories, hideBalance, onEdit, onDelete, onConfirmDraft }) => {
+}> = ({
+  tx,
+  wallets,
+  categories,
+  hideBalance,
+  isSelectionMode = false,
+  isSelected = false,
+  onLongPress,
+  onToggleSelect,
+  onEdit,
+  onDelete,
+  onConfirmDraft,
+}) => {
   const source = wallets.find((w) => w.id === tx.sourceWalletId);
   const dest = tx.destinationWalletId ? wallets.find((w) => w.id === tx.destinationWalletId) : undefined;
   const cat = tx.categoryId ? categories.find((c) => c.id === tx.categoryId) : undefined;
   const subCat = tx.subCategoryId ? categories.find((c) => c.id === tx.subCategoryId) : undefined;
   const displayCat = subCat ?? cat;
+
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const startPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    startPosRef.current = null;
+  };
+
+  useEffect(() => () => clearLongPress(), []);
 
   const title =
     tx.type === 'TRANSFER'
@@ -2850,12 +3398,64 @@ const TransactionItemRow: React.FC<{
   const iconColor = displayCat?.colorHex ?? (tx.type === 'TRANSFER' ? '#0284C7' : '#64748B');
 
   return (
-    <div className="py-3 flex items-center justify-between gap-3">
-      <button
-        type="button"
-        onClick={onEdit}
-        className="flex items-center gap-3 min-w-0 flex-1 text-left hover:opacity-85 transition-opacity"
-      >
+    <div
+      role="button"
+      tabIndex={0}
+      onPointerDown={(e) => {
+        if (!onLongPress) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        longPressTriggeredRef.current = false;
+        clearLongPress();
+        startPosRef.current = { x: e.clientX, y: e.clientY };
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTriggeredRef.current = true;
+          longPressTimerRef.current = null;
+          onLongPress();
+        }, 450);
+      }}
+      onPointerMove={(e) => {
+        if (!startPosRef.current || longPressTimerRef.current === null) return;
+        const dx = e.clientX - startPosRef.current.x;
+        const dy = e.clientY - startPosRef.current.y;
+        if (Math.hypot(dx, dy) > 10) {
+          clearLongPress();
+        }
+      }}
+      onPointerUp={clearLongPress}
+      onPointerLeave={clearLongPress}
+      onPointerCancel={clearLongPress}
+      onContextMenu={(e) => {
+        if (onLongPress && longPressTriggeredRef.current) {
+          e.preventDefault();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (isSelectionMode && onToggleSelect) onToggleSelect();
+          else onEdit();
+        }
+      }}
+      onClick={() => {
+        if (longPressTriggeredRef.current) {
+          longPressTriggeredRef.current = false;
+          return;
+        }
+        if (isSelectionMode && onToggleSelect) {
+          onToggleSelect();
+        } else {
+          onEdit();
+        }
+      }}
+      className={`py-3 flex items-center justify-between gap-3 transition-colors rounded-xl cursor-pointer select-none ${
+        isSelected
+          ? 'bg-emerald-50/90 px-2.5 ring-1 ring-emerald-400/50'
+          : isSelectionMode
+          ? 'px-2 hover:bg-slate-50'
+          : 'hover:bg-slate-50/70'
+      }`}
+    >
+      <div className="flex items-center gap-3 min-w-0 flex-1 text-left">
         <span
           style={{ backgroundColor: iconBg, color: iconColor }}
           className="h-10 w-10 rounded-full flex items-center justify-center shrink-0"
@@ -2885,13 +3485,17 @@ const TransactionItemRow: React.FC<{
             <p className="text-xs text-slate-600 mt-0.5 truncate">{tx.note}</p>
           )}
         </div>
-      </button>
+      </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
-        {onConfirmDraft && (
+        {!isSelectionMode && onConfirmDraft && (
           <button
             type="button"
-            onClick={onConfirmDraft}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onConfirmDraft();
+            }}
             className="min-h-[36px] px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1"
           >
             <CheckIcon />
@@ -2901,15 +3505,187 @@ const TransactionItemRow: React.FC<{
         <span className={`text-sm font-semibold font-mono-num ${nominal.colorClass}`}>
           {nominal.formatted}
         </span>
-        <button
-          type="button"
-          onClick={onDelete}
-          aria-label="Hapus transaksi"
-          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-[#DC2626] hover:bg-slate-100"
-        >
-          <DeleteOutlineIcon />
-        </button>
+        {isSelectionMode ? (
+          <span
+            aria-hidden="true"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg"
+          >
+            <span
+              className={`h-5 w-5 rounded-md border flex items-center justify-center transition-colors ${
+                isSelected
+                  ? 'bg-emerald-700 border-emerald-700 text-white'
+                  : 'bg-white border-slate-300 text-transparent'
+              }`}
+            >
+              <CheckIcon />
+            </span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            aria-label="Hapus transaksi"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-[#DC2626] hover:bg-slate-100"
+          >
+            <DeleteOutlineIcon />
+          </button>
+        )}
       </div>
+    </div>
+  );
+};
+
+const WalletCardItem: React.FC<{
+  wallet: Wallet;
+  formattedBalance: string;
+  isSelectionMode: boolean;
+  isSelected: boolean;
+  onLongPress: () => void;
+  onToggleSelect: () => void;
+  onEdit: () => void;
+  onReconcile: () => void;
+}> = ({
+  wallet,
+  formattedBalance,
+  isSelectionMode,
+  isSelected,
+  onLongPress,
+  onToggleSelect,
+  onEdit,
+  onReconcile,
+}) => {
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const startPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    startPosRef.current = null;
+  };
+
+  useEffect(() => () => clearLongPress(), []);
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        longPressTriggeredRef.current = false;
+        clearLongPress();
+        startPosRef.current = { x: e.clientX, y: e.clientY };
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTriggeredRef.current = true;
+          longPressTimerRef.current = null;
+          onLongPress();
+        }, 450);
+      }}
+      onPointerMove={(e) => {
+        if (!startPosRef.current || longPressTimerRef.current === null) return;
+        const dx = e.clientX - startPosRef.current.x;
+        const dy = e.clientY - startPosRef.current.y;
+        if (Math.hypot(dx, dy) > 10) {
+          clearLongPress();
+        }
+      }}
+      onPointerUp={clearLongPress}
+      onPointerLeave={clearLongPress}
+      onPointerCancel={clearLongPress}
+      onContextMenu={(e) => {
+        if (longPressTriggeredRef.current) {
+          e.preventDefault();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (isSelectionMode) onToggleSelect();
+          else onEdit();
+        }
+      }}
+      onClick={() => {
+        if (longPressTriggeredRef.current) {
+          longPressTriggeredRef.current = false;
+          return;
+        }
+        if (isSelectionMode) {
+          onToggleSelect();
+        } else {
+          onEdit();
+        }
+      }}
+      className={`rounded-2xl p-5 flex items-start justify-between gap-4 border transition-colors cursor-pointer select-none ${
+        isSelected
+          ? 'bg-emerald-50/90 border-emerald-500 ring-1 ring-emerald-500/40'
+          : 'bg-white border-slate-200 hover:border-slate-300'
+      }`}
+    >
+      <div className="flex items-start gap-3.5 min-w-0">
+        <WalletBrandBadge
+          name={wallet.name}
+          type={wallet.type}
+          iconKey={wallet.iconKey}
+          size={46}
+        />
+        <div className="space-y-0.5 min-w-0">
+          <p className="text-xs text-slate-500">{WALLET_GROUP_LABELS[wallet.type]}</p>
+          <h3 className="text-base font-semibold text-slate-900 truncate">{wallet.name}</h3>
+          <p className="text-xl font-bold font-mono-num text-slate-900 pt-1">
+            {formattedBalance}
+          </p>
+        </div>
+      </div>
+
+      {isSelectionMode ? (
+        <span
+          aria-hidden="true"
+          className="min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0"
+        >
+          <span
+            className={`h-5 w-5 rounded-md border flex items-center justify-center transition-colors ${
+              isSelected
+                ? 'bg-emerald-700 border-emerald-700 text-white'
+                : 'bg-white border-slate-300 text-transparent'
+            }`}
+          >
+            <CheckIcon />
+          </span>
+        </span>
+      ) : (
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onEdit();
+            }}
+            aria-label={`Ubah ${wallet.name}`}
+            className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
+          >
+            <EditOutlineIcon />
+          </button>
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onReconcile();
+            }}
+            className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
+          >
+            <TuneIcon />
+            <span>Sesuaikan</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

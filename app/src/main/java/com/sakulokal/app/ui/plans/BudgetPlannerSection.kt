@@ -2,9 +2,11 @@ package com.sakulokal.app.ui.plans
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -57,6 +60,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -429,6 +434,7 @@ fun BudgetDistributionCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BudgetAllocationCard(
     item: com.sakulokal.app.domain.model.BudgetAllocationProgress,
@@ -437,8 +443,13 @@ fun BudgetAllocationCard(
     hideBalances: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onQuickTransfer: (Long?) -> Unit
+    onQuickTransfer: (Long?) -> Unit,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongPress: (() -> Unit)? = null,
+    onToggleSelect: (() -> Unit)? = null
 ) {
+    val haptic = LocalHapticFeedback.current
     fun mask(v: Long): String = if (hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(v)
     val alloc = item.allocation
     val color = CategoryIconCatalog.colorFromHex(alloc.colorHex)
@@ -467,7 +478,44 @@ fun BudgetAllocationCard(
         BudgetAllocationStatus.AMAN -> if (isGoal) "Proses" else "Aman"
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val cardModifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(12.dp))
+        .let { base ->
+            if (onLongPress != null || onToggleSelect != null) {
+                base.combinedClickable(
+                    onClick = {
+                        if (isSelectionMode) {
+                            onToggleSelect?.invoke()
+                        }
+                    },
+                    onLongClick = {
+                        if (onLongPress != null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPress()
+                        }
+                    }
+                )
+            } else {
+                base
+            }
+        }
+
+    Card(
+        colors = if (isSelected) {
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+            )
+        } else {
+            CardDefaults.cardColors()
+        },
+        border = if (isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
+        modifier = cardModifier
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -513,17 +561,28 @@ fun BudgetAllocationCard(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = barColor.copy(alpha = 0.12f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = barColor,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = barColor.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = barColor,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (isSelectionMode) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = null
+                        )
+                    }
                 }
             }
 
@@ -576,30 +635,32 @@ fun BudgetAllocationCard(
                 )
             }
 
-            HorizontalDivider()
+            if (!isSelectionMode) {
+                HorizontalDivider()
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isGoal) {
-                    TextButton(onClick = { onQuickTransfer(alloc.walletId) }) {
-                        Text("+ Transfer ${kindLabel(alloc.targetKind)}")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isGoal) {
+                        TextButton(onClick = { onQuickTransfer(alloc.walletId) }) {
+                            Text("+ Transfer ${kindLabel(alloc.targetKind)}")
+                        }
+                    } else {
+                        Text(
+                            text = "Otomatis dari transaksi",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                } else {
-                    Text(
-                        text = "Otomatis dari transaksi",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Row {
-                    IconButton(onClick = onEdit) {
-                        Icon(Icons.Default.Edit, contentDescription = "Ubah pos", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onDelete) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus pos", modifier = Modifier.size(18.dp))
+                    Row {
+                        IconButton(onClick = onEdit) {
+                            Icon(Icons.Default.Edit, contentDescription = "Ubah pos", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = onDelete) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus pos", modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
