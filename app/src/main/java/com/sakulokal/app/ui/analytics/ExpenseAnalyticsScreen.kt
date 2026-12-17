@@ -29,13 +29,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -185,7 +185,7 @@ fun HomeExpenseChartPreviewCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.BarChart,
+                        imageVector = Icons.Outlined.BarChart,
                         contentDescription = null,
                         tint = nominalColorForPolarity(NominalPolarity.NEGATIVE)
                     )
@@ -199,7 +199,7 @@ fun HomeExpenseChartPreviewCard(
                     }
                 }
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                     contentDescription = "Buka detail grafik",
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -304,7 +304,7 @@ fun HomeExpenseChartPreviewCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.AutoAwesome,
+                                imageVector = Icons.Outlined.AutoAwesome,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
@@ -357,7 +357,7 @@ fun HomeExpenseChartPreviewCard(
                 Text("Lihat Detail Grafik & Analisis AI")
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
@@ -451,7 +451,7 @@ fun ExpenseAnalyticsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
                     }
                     Column {
                         Text("Detail Grafik & Analisis AI", style = MaterialTheme.typography.titleLarge)
@@ -505,7 +505,7 @@ fun ExpenseAnalyticsScreen(
                                     onClick = { pickingStartDate = true },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = IndonesianFormatters.formatDate(analyticsState.customStartMillis),
@@ -517,7 +517,7 @@ fun ExpenseAnalyticsScreen(
                                     onClick = { pickingEndDate = true },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = IndonesianFormatters.formatDate(analyticsState.customEndMillis),
@@ -531,7 +531,7 @@ fun ExpenseAnalyticsScreen(
                                 enabled = !analyticsState.isLoadingSummary,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Analisis Sekarang")
                             }
@@ -643,7 +643,7 @@ fun ExpenseAnalyticsScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.AutoAwesome,
+                                imageVector = Icons.Outlined.AutoAwesome,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -677,7 +677,7 @@ fun ExpenseAnalyticsScreen(
                                 enabled = !analyticsState.isLoadingSummary
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Refresh,
+                                    imageVector = Icons.Outlined.Refresh,
                                     contentDescription = "Perbarui Analisis AI"
                                 )
                             }
@@ -778,7 +778,7 @@ fun ExpenseAnalyticsScreen(
                             contentPadding = PaddingValues(14.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
                                 contentDescription = "Kirim pertanyaan ke AI"
                             )
                         }

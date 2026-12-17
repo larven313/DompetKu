@@ -7,26 +7,26 @@ import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.automirrored.filled.TrendingUp
-import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CardGiftcard
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.Coffee
-import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.Flight
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LocalHospital
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.Pets
-import androidx.compose.material.icons.filled.Restaurant
-import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.Work
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CardGiftcard
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Coffee
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Flight
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocalHospital
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Pets
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.Work
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -49,26 +49,26 @@ object CategoryIconCatalog {
     const val CUSTOM_ICON_PREFIX = "custom_file:"
 
     val iconOptions: List<CategoryIconOption> = listOf(
-        CategoryIconOption("food", "Makanan", Icons.Default.Restaurant),
-        CategoryIconOption("coffee", "Kopi & Snack", Icons.Default.Coffee),
-        CategoryIconOption("bills", "Tagihan", Icons.AutoMirrored.Filled.ReceiptLong),
-        CategoryIconOption("bolt", "Listrik", Icons.Default.Bolt),
-        CategoryIconOption("home", "Rumah / Sewa", Icons.Default.Home),
-        CategoryIconOption("wifi", "Internet", Icons.Default.Wifi),
-        CategoryIconOption("transport", "Transportasi", Icons.Default.DirectionsCar),
-        CategoryIconOption("groceries", "Belanja", Icons.Default.ShoppingCart),
-        CategoryIconOption("health", "Kesehatan", Icons.Default.LocalHospital),
-        CategoryIconOption("lifestyle", "Hiburan", Icons.Default.Movie),
-        CategoryIconOption("edu", "Pendidikan", Icons.Default.School),
-        CategoryIconOption("travel", "Perjalanan", Icons.Default.Flight),
-        CategoryIconOption("pet", "Hewan", Icons.Default.Pets),
-        CategoryIconOption("fee", "Biaya Admin", Icons.Default.AccountBalance),
-        CategoryIconOption("salary", "Gaji", Icons.Default.Payments),
-        CategoryIconOption("bonus", "Kerja / Bonus", Icons.Default.Work),
-        CategoryIconOption("invest", "Investasi", Icons.AutoMirrored.Filled.TrendingUp),
-        CategoryIconOption("wallet", "Tabungan", Icons.Default.AccountBalanceWallet),
-        CategoryIconOption("gift", "Hadiah", Icons.Default.CardGiftcard),
-        CategoryIconOption("category", "Umum", Icons.Default.Category)
+        CategoryIconOption("food", "Makanan", Icons.Outlined.Restaurant),
+        CategoryIconOption("coffee", "Kopi & Snack", Icons.Outlined.Coffee),
+        CategoryIconOption("bills", "Tagihan", Icons.AutoMirrored.Outlined.ReceiptLong),
+        CategoryIconOption("bolt", "Listrik", Icons.Outlined.Bolt),
+        CategoryIconOption("home", "Rumah / Sewa", Icons.Outlined.Home),
+        CategoryIconOption("wifi", "Internet", Icons.Outlined.Wifi),
+        CategoryIconOption("transport", "Transportasi", Icons.Outlined.DirectionsCar),
+        CategoryIconOption("groceries", "Belanja", Icons.Outlined.ShoppingCart),
+        CategoryIconOption("health", "Kesehatan", Icons.Outlined.LocalHospital),
+        CategoryIconOption("lifestyle", "Hiburan", Icons.Outlined.Movie),
+        CategoryIconOption("edu", "Pendidikan", Icons.Outlined.School),
+        CategoryIconOption("travel", "Perjalanan", Icons.Outlined.Flight),
+        CategoryIconOption("pet", "Hewan", Icons.Outlined.Pets),
+        CategoryIconOption("fee", "Biaya Admin", Icons.Outlined.AccountBalance),
+        CategoryIconOption("salary", "Gaji", Icons.Outlined.Payments),
+        CategoryIconOption("bonus", "Kerja / Bonus", Icons.Outlined.Work),
+        CategoryIconOption("invest", "Investasi", Icons.AutoMirrored.Outlined.TrendingUp),
+        CategoryIconOption("wallet", "Tabungan", Icons.Outlined.AccountBalanceWallet),
+        CategoryIconOption("gift", "Hadiah", Icons.Outlined.CardGiftcard),
+        CategoryIconOption("category", "Umum", Icons.Outlined.Category)
     )
 
     val colorPalette: List<Long> = listOf(
@@ -89,15 +89,15 @@ object CategoryIconCatalog {
     fun isCustomIcon(iconKey: String): Boolean = iconKey.startsWith(CUSTOM_ICON_PREFIX)
 
     fun iconForKey(iconKey: String): ImageVector =
-        iconOptions.firstOrNull { it.key == iconKey }?.icon ?: Icons.Default.Category
+        iconOptions.firstOrNull { it.key == iconKey }?.icon ?: Icons.Outlined.Category
 
     fun colorFromHex(colorHex: Long): Color = Color(colorHex)
 
     fun walletIcon(typeKey: String): ImageVector = when (typeKey.lowercase()) {
-        "cash" -> Icons.Default.Payments
-        "bank" -> Icons.Default.AccountBalance
-        "ewallet" -> Icons.Default.AccountBalanceWallet
-        else -> Icons.Default.AccountBalanceWallet
+        "cash" -> Icons.Outlined.Payments
+        "bank" -> Icons.Outlined.AccountBalance
+        "ewallet" -> Icons.Outlined.AccountBalanceWallet
+        else -> Icons.Outlined.AccountBalanceWallet
     }
 
     fun saveCustomIconFromUri(context: Context, uri: Uri): String? {

@@ -53,8 +53,14 @@ interface AutomationDao {
     )
     suspend fun countRecentDuplicateLogs(contentHash: String, sinceMillis: Long): Int
 
+    @Query("SELECT * FROM notification_logs ORDER BY receivedAt DESC LIMIT 30")
+    fun observeRecentNotificationLogs(): Flow<List<NotificationLogEntity>>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertNotificationLog(log: NotificationLogEntity): Long
+
+    @Query("DELETE FROM notification_logs WHERE id NOT IN (SELECT id FROM notification_logs ORDER BY receivedAt DESC LIMIT 30)")
+    suspend fun trimNotificationLogs()
 
     @Query("DELETE FROM notification_logs")
     suspend fun deleteAllNotificationLogs()

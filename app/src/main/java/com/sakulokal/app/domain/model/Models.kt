@@ -256,6 +256,18 @@ data class NotificationRuleItem(
     val priority: Int = 0
 )
 
+data class NotificationLogItem(
+    val id: Long = 0L,
+    val packageName: String,
+    val title: String,
+    val content: String,
+    val parsedAmountIdr: Long? = null,
+    val parsedDirection: TransactionType? = null,
+    val matchedTransactionId: Long? = null,
+    val status: String,
+    val receivedAt: Long
+)
+
 data class AiSummaryRecord(
     val cacheKey: String,
     val periodType: AiPeriodType,

@@ -30,20 +30,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.RadioButtonChecked
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.RadioButtonChecked
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -295,7 +295,7 @@ fun TransactionsScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     IconButton(onClick = { selectedIds = emptySet() }) {
-                        Icon(Icons.Default.Close, contentDescription = "Batal pilih")
+                        Icon(Icons.Outlined.Close, contentDescription = "Batal pilih")
                     }
                     Text(
                         text = "${activeSelectedIds.size} dipilih",
@@ -320,7 +320,7 @@ fun TransactionsScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.DeleteOutline,
+                            imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -338,7 +338,7 @@ fun TransactionsScreen(
             OutlinedTextField(
                 value = state.filter.query,
                 onValueChange = onQueryChange,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 placeholder = { Text("Cari catatan, toko, kategori, atau dompet") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -368,7 +368,7 @@ fun TransactionsScreen(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.CalendarMonth,
+                            imageVector = Icons.Outlined.CalendarMonth,
                             contentDescription = "Filter waktu",
                             modifier = Modifier.size(16.dp)
                         )
@@ -401,7 +401,7 @@ fun TransactionsScreen(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.FilterList,
+                            imageVector = Icons.Outlined.FilterList,
                             contentDescription = "Filter tipe & kategori transaksi",
                             modifier = Modifier.size(16.dp)
                         )
@@ -592,7 +592,7 @@ fun TransactionsScreen(
                             if (!isSelectionMode) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = { onConfirmDraft(draftId) }) {
-                                        Icon(Icons.Default.Check, contentDescription = null)
+                                        Icon(Icons.Outlined.Check, contentDescription = null)
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Konfirmasi & Catat")
                                     }
@@ -718,7 +718,7 @@ private fun DateFilterDialog(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = if (active) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
+                                imageVector = if (active) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked,
                                 contentDescription = null,
                                 tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -847,10 +847,10 @@ private fun TypeAndCategoryFilterDialog(
     val isIncomeKind = effectiveKind == CategoryKind.INCOME
 
     val typeItems = listOf(
-        Triple(TransactionType.EXPENSE, "Pengeluaran", Icons.Default.ArrowUpward),
-        Triple(TransactionType.INCOME, "Pemasukan", Icons.Default.ArrowDownward),
-        Triple(TransactionType.TRANSFER, "Transfer", Icons.Default.SwapHoriz),
-        Triple(TransactionType.ADJUSTMENT, "Penyesuaian", Icons.Default.Tune)
+        Triple(TransactionType.EXPENSE, "Pengeluaran", Icons.Outlined.ArrowUpward),
+        Triple(TransactionType.INCOME, "Pemasukan", Icons.Outlined.ArrowDownward),
+        Triple(TransactionType.TRANSFER, "Transfer", Icons.Outlined.SwapHoriz),
+        Triple(TransactionType.ADJUSTMENT, "Penyesuaian", Icons.Outlined.Tune)
     )
 
     AlertDialog(
@@ -936,7 +936,7 @@ private fun TypeAndCategoryFilterDialog(
                                         )
                                         if (checked) {
                                             Icon(
-                                                imageVector = Icons.Default.Check,
+                                                imageVector = Icons.Outlined.Check,
                                                 contentDescription = "Terpilih",
                                                 tint = activeColor,
                                                 modifier = Modifier.size(14.dp)
@@ -1105,7 +1105,7 @@ private fun TypeAndCategoryFilterDialog(
                                             },
                                             trailingIcon = {
                                                 Icon(
-                                                    imageVector = Icons.Default.Close,
+                                                    imageVector = Icons.Outlined.Close,
                                                     contentDescription = "Hapus",
                                                     modifier = Modifier.size(14.dp)
                                                 )
@@ -1239,7 +1239,7 @@ private fun FilterCategoryDropdown(
                     }
 
                     Icon(
-                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
@@ -1263,7 +1263,7 @@ private fun FilterCategoryDropdown(
                     trailingIcon = {
                         if (selectedId == null) {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = Icons.Outlined.Check,
                                 contentDescription = "Terpilih",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
@@ -1309,7 +1309,7 @@ private fun FilterCategoryDropdown(
                         trailingIcon = {
                             if (isSelected) {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    imageVector = Icons.Outlined.Check,
                                     contentDescription = "Terpilih",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)

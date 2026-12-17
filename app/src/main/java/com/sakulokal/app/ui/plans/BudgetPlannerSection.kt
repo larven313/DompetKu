@@ -26,12 +26,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -280,7 +280,7 @@ fun BudgetSummaryHeaderCard(
                     ),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Catat Gaji", maxLines = 1)
                 }
@@ -289,7 +289,7 @@ fun BudgetSummaryHeaderCard(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                     border = BorderStroke(1.dp, Color(0xFF34D399))
                 ) {
-                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Basis")
                 }
@@ -298,7 +298,7 @@ fun BudgetSummaryHeaderCard(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD1FAE5)),
                     border = BorderStroke(1.dp, Color(0xFF047857))
                 ) {
-                    Icon(Icons.Default.Repeat, contentDescription = "Reset periode", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Repeat, contentDescription = "Reset periode", modifier = Modifier.size(16.dp))
                 }
             }
 
@@ -426,7 +426,7 @@ fun BudgetDistributionCard(
                 onClick = onAddAllocation,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
+                Icon(Icons.Outlined.Add, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Tambah Pos Anggaran")
             }
@@ -656,10 +656,10 @@ fun BudgetAllocationCard(
                     }
                     Row {
                         IconButton(onClick = onEdit) {
-                            Icon(Icons.Default.Edit, contentDescription = "Ubah pos", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Edit, contentDescription = "Ubah pos", modifier = Modifier.size(18.dp))
                         }
                         IconButton(onClick = onDelete) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus pos", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Hapus pos", modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -760,7 +760,7 @@ fun BudgetAllocationDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null)
                         }
                         DropdownMenu(
                             expanded = showCategoryMenu,
@@ -810,7 +810,7 @@ fun BudgetAllocationDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null)
                         }
                         DropdownMenu(
                             expanded = showWalletMenu,
@@ -978,7 +978,7 @@ fun BudgetBasisSettingsDialog(
                             text = selectedCat?.name ?: "Pilih Kategori Gaji",
                             modifier = Modifier.weight(1f)
                         )
-                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
+                        Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null)
                     }
                     DropdownMenu(
                         expanded = showCatMenu,

@@ -47,7 +47,7 @@ object WalletBrandCatalog {
         WalletBrandSpec("mandiri", "Mandiri", "MDR", 0xFF003D79L, 0xFFFFD100L, WalletType.BANK, listOf("mandiri", "livin")),
         WalletBrandSpec("bri", "BRI", "BRI", 0xFF00529CL, 0xFFFFFFFFL, WalletType.BANK, listOf("bri", "brimo")),
         WalletBrandSpec("bni", "BNI", "BNI", 0xFFF15A23L, 0xFFFFFFFFL, WalletType.BANK, listOf("bni", "wondr")),
-        WalletBrandSpec("bsi", "BSI", "BSI", 0xFF00A39DL, 0xFFFFFFFFL, WalletType.BANK, listOf("bsi", "syariah indonesia")),
+        WalletBrandSpec("bsi", "BSI", "BSI", 0xFF00A39DL, 0xFFFFFFFFL, WalletType.BANK, listOf("bsi", "byond", "syariah indonesia")),
         WalletBrandSpec("danamon", "Danamon", "DMN", 0xFFF26522L, 0xFFFFFFFFL, WalletType.BANK, listOf("danamon")),
         WalletBrandSpec("permata", "Permata", "PMT", 0xFF5C881AL, 0xFFFFFFFFL, WalletType.BANK, listOf("permata")),
 

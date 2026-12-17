@@ -6,6 +6,7 @@ import com.sakulokal.app.data.local.entity.AppPreferenceEntity
 import com.sakulokal.app.data.local.entity.CategoryEntity
 import com.sakulokal.app.data.local.entity.DebtEntity
 import com.sakulokal.app.data.local.entity.DebtPaymentEntity
+import com.sakulokal.app.data.local.entity.NotificationLogEntity
 import com.sakulokal.app.data.local.entity.NotificationRuleEntity
 import com.sakulokal.app.data.local.entity.ProductCatalogEntity
 import com.sakulokal.app.data.local.entity.RecurringBillEntity
@@ -18,6 +19,7 @@ import com.sakulokal.app.domain.model.AppPreferences
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.DebtItem
 import com.sakulokal.app.domain.model.DebtPaymentItem
+import com.sakulokal.app.domain.model.NotificationLogItem
 import com.sakulokal.app.domain.model.NotificationRuleItem
 import com.sakulokal.app.domain.model.ProductCatalogItem
 import com.sakulokal.app.domain.model.RecurringRule
@@ -352,6 +354,18 @@ fun NotificationRuleItem.toEntity(): NotificationRuleEntity = NotificationRuleEn
     defaultWalletId = defaultWalletId,
     defaultCategoryId = defaultCategoryId,
     priority = priority
+)
+
+fun NotificationLogEntity.toDomain(): NotificationLogItem = NotificationLogItem(
+    id = id,
+    packageName = packageName,
+    title = title,
+    content = content,
+    parsedAmountIdr = parsedAmountIdr,
+    parsedDirection = parsedDirection,
+    matchedTransactionId = matchedTransactionId,
+    status = status,
+    receivedAt = receivedAt
 )
 
 fun AiSummaryCacheEntity.toDomain(): AiSummaryRecord = AiSummaryRecord(

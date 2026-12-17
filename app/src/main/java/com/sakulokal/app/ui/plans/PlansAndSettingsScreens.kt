@@ -28,15 +28,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -679,7 +679,7 @@ fun PlansOverviewScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Repeat,
+                                    imageVector = Icons.Outlined.Repeat,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -698,7 +698,7 @@ fun PlansOverviewScreen(
                                     onClick = onOpenNewTransaction,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Default.Add, contentDescription = null)
+                                    Icon(Icons.Outlined.Add, contentDescription = null)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Buat Jadwal")
                                 }
@@ -706,7 +706,7 @@ fun PlansOverviewScreen(
                                     onClick = onRunDueNow,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                    Icon(Icons.Outlined.PlayArrow, contentDescription = null)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Cek Jatuh Tempo")
                                 }
@@ -836,7 +836,7 @@ fun PlansOverviewScreen(
                                     )
                                     IconButton(onClick = { onDeleteRule(rule.id) }) {
                                         Icon(
-                                            imageVector = Icons.Default.DeleteOutline,
+                                            imageVector = Icons.Outlined.DeleteOutline,
                                             contentDescription = "Hapus jadwal berulang"
                                         )
                                     }
@@ -855,7 +855,7 @@ fun PlansOverviewScreen(
                     .fillMaxWidth()
                     .height(48.dp)
             ) {
-                Icon(Icons.Default.Settings, contentDescription = null)
+                Icon(Icons.Outlined.Settings, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Pengaturan, Data Contoh & Cek Pembaruan")
             }
@@ -990,7 +990,7 @@ fun InsightAndSettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Kembali")
                     }
                     Text("Pengaturan & Pembaruan", style = MaterialTheme.typography.titleLarge)
                 }
@@ -1156,7 +1156,7 @@ fun InsightAndSettingsScreen(
                         enabled = !updateState.isPortabilityBusy,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.UploadFile, contentDescription = null)
+                        Icon(Icons.Outlined.UploadFile, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Import Data (CSV / Excel .xlsx / PDF)")
                     }
@@ -1165,7 +1165,7 @@ fun InsightAndSettingsScreen(
                         enabled = !updateState.isPortabilityBusy,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Download, contentDescription = null)
+                        Icon(Icons.Outlined.Download, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Unduh Template CSV")
                     }
@@ -1433,7 +1433,7 @@ fun ExportDateRangeSelector(
                     onClick = { pickingStart = true },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.DateRange, contentDescription = null)
+                    Icon(Icons.Outlined.DateRange, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = IndonesianFormatters.formatDate(effectiveStart),
@@ -1445,7 +1445,7 @@ fun ExportDateRangeSelector(
                     onClick = { pickingEnd = true },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.DateRange, contentDescription = null)
+                    Icon(Icons.Outlined.DateRange, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = IndonesianFormatters.formatDate(effectiveEnd),

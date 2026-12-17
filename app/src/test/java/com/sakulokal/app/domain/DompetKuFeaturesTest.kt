@@ -22,7 +22,9 @@ import com.sakulokal.app.domain.model.TransactionWithDetails
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.model.WalletBrandIconResolver
 import com.sakulokal.app.domain.model.WalletType
+import com.sakulokal.app.service.IncomingRuleMatchResult
 import com.sakulokal.app.service.NotificationRegexEvaluator
+import com.sakulokal.app.service.NotificationSkipReason
 import com.sakulokal.app.ui.drawer.PinSecurityHelper
 import org.junit.Test
 import java.time.LocalDate
@@ -291,5 +293,65 @@ class DompetKuFeaturesTest {
         val hash = PinSecurityHelper.hashPin("123456", salt)
         assertThat(PinSecurityHelper.verifyPin("123456", salt, hash)).isTrue()
         assertThat(PinSecurityHelper.verifyPin("654321", salt, hash)).isFalse()
+    }
+
+    @Test
+    fun byondBsiAndShopeePayNotificationEvaluationSupportsGmailAndRejectsPromos() {
+        assertThat(WalletBrandIconResolver.detectBrandFromName("BYOND by BSI")?.id).isEqualTo("bsi")
+
+        val byondRule = NotificationRuleItem(
+            id = 2L,
+            ruleName = "BYOND by BSI Keluar",
+            packageName = "id.co.bankbsi.byond, com.bsi.superapp, com.google.android.gm",
+            appDisplayName = "BYOND by BSI",
+            isEnabled = true,
+            mode = NotificationMode.DRAFT_QUEUE,
+            direction = TransactionType.EXPENSE,
+            amountRegex = """(?:Rp|IDR)\s*([0-9.,]+)""",
+            merchantRegex = """(?:\bdi\b|\bke\b|\bkepada\b|Merchant[:\s]+)([A-Za-z0-9\s.&'-]{2,40})""",
+            keywordTriggers = listOf("pembayaran", "transaksi", "qris", "transfer", "debit", "berhasil")
+        )
+
+        val gmailByondResult = NotificationRegexEvaluator.evaluateIncoming(
+            rule = byondRule,
+            packageName = "com.google.android.gm",
+            title = "BYOND by BSI",
+            content = "Transaksi Pembayaran QRIS MPM Kamu Berhasil\nBerikut merupakan detail transaksi anda :\nNominal Transaksi\nRp 105.000,00\nTanggal\n17 Des 2026"
+        )
+        assertThat(gmailByondResult).isInstanceOf(IncomingRuleMatchResult.Matched::class.java)
+        val matchedByond = (gmailByondResult as IncomingRuleMatchResult.Matched).preview
+        assertThat(matchedByond.amountIdr).isEqualTo(105_000L)
+        assertThat(matchedByond.merchant).contains("QRIS MPM")
+
+        val promoEmailResult = NotificationRegexEvaluator.evaluateIncoming(
+            rule = byondRule,
+            packageName = "com.google.android.gm",
+            title = "Lazada",
+            content = "Promo gajian diskon hingga Rp 150.000 checkout sekarang"
+        )
+        assertThat(promoEmailResult).isEqualTo(IncomingRuleMatchResult.Skipped(NotificationSkipReason.EMAIL_PROMO_FILTERED))
+
+        val shopeeRule = NotificationRuleItem(
+            id = 3L,
+            ruleName = "ShopeePay Keluar",
+            packageName = "com.shopee.id, com.shopeepay.id, com.google.android.gm",
+            appDisplayName = "ShopeePay",
+            isEnabled = true,
+            mode = NotificationMode.DRAFT_QUEUE,
+            direction = TransactionType.EXPENSE,
+            amountRegex = """(?:Rp|IDR)\s*([0-9.,]+)""",
+            merchantRegex = """(?:\bdi\b|\bke\b)\s+([A-Za-z0-9\s.&'-]{2,32})""",
+            keywordTriggers = listOf("shopeepay", "pembayaran", "bayar", "berhasil")
+        )
+        val shopeeResult = NotificationRegexEvaluator.evaluateIncoming(
+            rule = shopeeRule,
+            packageName = "com.shopeepay.id",
+            title = "ShopeePay",
+            content = "Pembayaran ShopeePay Rp 42.500 di Alfamart berhasil"
+        )
+        assertThat(shopeeResult).isInstanceOf(IncomingRuleMatchResult.Matched::class.java)
+        val matchedShopee = (shopeeResult as IncomingRuleMatchResult.Matched).preview
+        assertThat(matchedShopee.amountIdr).isEqualTo(42_500L)
+        assertThat(matchedShopee.merchant).isEqualTo("Alfamart")
     }
 }

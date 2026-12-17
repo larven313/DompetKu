@@ -37,6 +37,7 @@ import com.sakulokal.app.domain.model.DebtDirection
 import com.sakulokal.app.domain.model.DebtItem
 import com.sakulokal.app.domain.model.ImportedTransactionEntry
 import com.sakulokal.app.domain.model.InputSource
+import com.sakulokal.app.domain.model.NotificationLogItem
 import com.sakulokal.app.domain.model.NotificationMode
 import com.sakulokal.app.domain.model.NotificationRuleItem
 import com.sakulokal.app.domain.model.ProductCatalogItem
@@ -150,6 +151,9 @@ class RoomFinanceRepository @Inject constructor(
 
     override fun observeNotificationRules(): Flow<List<NotificationRuleItem>> =
         automationDao.observeNotificationRules().map { list -> list.map { it.toDomain() } }
+
+    override fun observeNotificationLogs(): Flow<List<NotificationLogItem>> =
+        automationDao.observeRecentNotificationLogs().map { list -> list.map { it.toDomain() } }
 
     override fun observeAiSummaries(): Flow<List<AiSummaryRecord>> =
         aiSummaryDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -778,61 +782,141 @@ class RoomFinanceRepository @Inject constructor(
     }
 
     override suspend fun ensureDefaultNotificationRulesSeeded() {
+        val currentVersion = budgetPrefs.getInt(KEY_NOTIF_RULES_SEED_VERSION, 0)
+        val defaults = listOf(
+            NotificationRuleEntity(
+                ruleName = "BYOND by BSI Keluar",
+                packageName = "id.co.bankbsi.byond, com.bsi.superapp, co.id.bankbsi.byond, com.bsi.byond, com.google.android.gm, com.microsoft.office.outlook, com.android.email",
+                appDisplayName = "BYOND by BSI",
+                isEnabled = true,
+                mode = NotificationMode.DRAFT_QUEUE,
+                direction = TransactionType.EXPENSE,
+                amountRegex = """(?:Rp|IDR)\s*([0-9.,]+)""",
+                merchantRegex = """(?:\bdi\b|\bke\b|\bkepada\b|Merchant[:\s]+|Nama Merchant[:\s]+)([A-Za-z0-9\s.&'-]{2,40})""",
+                keywordTriggers = listOf("pembayaran", "transaksi", "qris", "transfer", "debit", "berhasil", "sukses"),
+                priority = 12
+            ),
+            NotificationRuleEntity(
+                ruleName = "BYOND by BSI Masuk",
+                packageName = "id.co.bankbsi.byond, com.bsi.superapp, co.id.bankbsi.byond, com.bsi.byond, com.google.android.gm, com.microsoft.office.outlook, com.android.email",
+                appDisplayName = "BYOND by BSI",
+                isEnabled = true,
+                mode = NotificationMode.DRAFT_QUEUE,
+                direction = TransactionType.INCOME,
+                amountRegex = """(?:Rp|IDR)\s*([0-9.,]+)""",
+                merchantRegex = """(?:\bdari\b|Pengirim[:\s]+)([A-Za-z0-9\s.&'-]{2,40})""",
+                keywordTriggers = listOf("dana masuk", "transfer masuk", "kredit", "diterima", "top up masuk"),
+                priority = 11
+            ),
+            NotificationRuleEntity(
+                ruleName = "ShopeePay Keluar",
+                packageName = "com.shopee.id, com.shopeepay.id, com.google.android.gm, com.microsoft.office.outlook, com.android.email",
+                appDisplayName = "ShopeePay",
+                isEnabled = true,
+                mode = NotificationMode.DRAFT_QUEUE,
+                direction = TransactionType.EXPENSE,
+                amountRegex = """(?:Rp|IDR)\s*([0-9.,]+)""",
+                merchantRegex = """(?:\bdi\b|\bke\b|\buntuk\b|Merchant[:\s]+)([A-Za-z0-9\s.&'-]{2,40})""",
+                keywordTriggers = listOf("shopeepay", "pembayaran", "bayar", "transfer", "qris", "berhasil", "sukses"),
+                priority = 10
+            ),
+            NotificationRuleEntity(
+                ruleName = "ShopeePay Masuk",
+                packageName = "com.shopee.id, com.shopeepay.id, com.google.android.gm, com.microsoft.office.outlook, com.android.email",
+                appDisplayName = "ShopeePay",
+                isEnabled = true,
+                mode = NotificationMode.DRAFT_QUEUE,
+                direction = TransactionType.INCOME,
+                amountRegex = """(?:Rp|IDR)\s*([0-9.,]+)""",
+                merchantRegex = """(?:\bdari\b|Pengirim[:\s]+)([A-Za-z0-9\s.&'-]{2,40})""",
+                keywordTriggers = listOf("isi saldo", "top up", "saldo masuk", "dana masuk", "diterima", "cashback"),
+                priority = 9
+            ),
+            NotificationRuleEntity(
+                ruleName = "GoPay Keluar",
+                packageName = "com.gojek.app, com.gopay.app, com.google.android.gm",
+                appDisplayName = "GoPay / Gojek",
+                isEnabled = true,
+                mode = NotificationMode.DRAFT_QUEUE,
+                direction = TransactionType.EXPENSE,
+                amountRegex = """(?:Rp|IDR)\s*([0-9.,]+)""",
+                merchantRegex = """(?:\bke\b|\bdi\b|\buntuk\b)\s+([A-Za-z0-9\s.&'-]{2,40})""",
+                keywordTriggers = listOf("bayar", "berhasil", "transfer", "pembayaran", "qris"),
+                priority = 8
+            ),
+            NotificationRuleEntity(
+                ruleName = "Bank Jago Keluar",
+                packageName = "com.jago.digitalBanking, com.google.android.gm, com.microsoft.office.outlook",
+                appDisplayName = "Bank Jago",
+                isEnabled = true,
+                mode = NotificationMode.DRAFT_QUEUE,
+                direction = TransactionType.EXPENSE,
+                amountRegex = """(?:Rp|IDR)\s*([0-9.,]+)""",
+                merchantRegex = """(?:\bke\b|\bdi\b|Merchant[:\s]+)\s*([A-Za-z0-9\s.&'-]{2,40})""",
+                keywordTriggers = listOf("berhasil", "qris", "bayar", "transfer", "pembayaran"),
+                priority = 7
+            ),
+            NotificationRuleEntity(
+                ruleName = "myBCA / BCA Mobile",
+                packageName = "com.bca.mybca.omni.android, com.bca, com.google.android.gm",
+                appDisplayName = "myBCA / BCA",
+                isEnabled = true,
+                mode = NotificationMode.DRAFT_QUEUE,
+                direction = TransactionType.EXPENSE,
+                amountRegex = """(?:IDR|Rp)\s*([0-9.,]+)""",
+                merchantRegex = """(?:QRIS|\bke\b|\bdi\b)\s+([A-Za-z0-9\s.&'-]{2,40})""",
+                keywordTriggers = listOf("berhasil", "transaksi", "qris", "transfer", "pembayaran"),
+                priority = 6
+            ),
+            NotificationRuleEntity(
+                ruleName = "Livin' by Mandiri",
+                packageName = "id.bmri.livin, com.google.android.gm",
+                appDisplayName = "Livin' Mandiri",
+                isEnabled = true,
+                mode = NotificationMode.DRAFT_QUEUE,
+                direction = TransactionType.EXPENSE,
+                amountRegex = """(?:Rp|IDR)\s*([0-9.,]+)""",
+                merchantRegex = """(?:\bdi\b|\bke\b)\s+([A-Za-z0-9\s.&'-]{2,40})""",
+                keywordTriggers = listOf("sukses", "berhasil", "qris", "bayar", "transfer"),
+                priority = 5
+            )
+        )
+
         database.withTransaction {
             val existing = automationDao.observeNotificationRules().first()
-            if (existing.isNotEmpty()) return@withTransaction
-            val defaults = listOf(
-                NotificationRuleEntity(
-                    ruleName = "GoPay Keluar",
-                    packageName = "com.gojek.app",
-                    appDisplayName = "GoPay / Gojek",
-                    isEnabled = true,
-                    mode = NotificationMode.DRAFT_QUEUE,
-                    direction = TransactionType.EXPENSE,
-                    amountRegex = """Rp\s*([0-9.,]+)""",
-                    merchantRegex = """(?:ke|di|untuk)\s+([A-Za-z0-9\s.&'-]{2,32})""",
-                    keywordTriggers = listOf("bayar", "berhasil", "transfer", "pembayaran"),
-                    priority = 10
-                ),
-                NotificationRuleEntity(
-                    ruleName = "ShopeePay Keluar",
-                    packageName = "com.shopee.id",
-                    appDisplayName = "Shopee / ShopeePay",
-                    isEnabled = true,
-                    mode = NotificationMode.DRAFT_QUEUE,
-                    direction = TransactionType.EXPENSE,
-                    amountRegex = """Rp\s*([0-9.,]+)""",
-                    merchantRegex = """(?:di|ke)\s+([A-Za-z0-9\s.&'-]{2,32})""",
-                    keywordTriggers = listOf("shopeepay", "pembayaran", "berhasil"),
-                    priority = 9
-                ),
-                NotificationRuleEntity(
-                    ruleName = "myBCA / BCA Mobile",
-                    packageName = "com.bca.mybca.omni.android",
-                    appDisplayName = "myBCA",
-                    isEnabled = true,
-                    mode = NotificationMode.DRAFT_QUEUE,
-                    direction = TransactionType.EXPENSE,
-                    amountRegex = """IDR\s*([0-9.,]+)|Rp\s*([0-9.,]+)""",
-                    merchantRegex = """(?:QRIS|ke|Ke)\s+([A-Za-z0-9\s.&'-]{2,32})""",
-                    keywordTriggers = listOf("berhasil", "transaksi", "qris", "transfer"),
-                    priority = 8
-                ),
-                NotificationRuleEntity(
-                    ruleName = "Livin' by Mandiri",
-                    packageName = "id.bmri.livin",
-                    appDisplayName = "Livin' Mandiri",
-                    isEnabled = true,
-                    mode = NotificationMode.DRAFT_QUEUE,
-                    direction = TransactionType.EXPENSE,
-                    amountRegex = """Rp\s*([0-9.,]+)""",
-                    merchantRegex = """(?:di|ke)\s+([A-Za-z0-9\s.&'-]{2,32})""",
-                    keywordTriggers = listOf("sukses", "berhasil", "qris", "bayar"),
-                    priority = 7
-                )
-            )
-            defaults.forEach { automationDao.upsertNotificationRule(it) }
+            if (existing.isEmpty()) {
+                defaults.forEach { automationDao.upsertNotificationRule(it) }
+                return@withTransaction
+            }
+            if (currentVersion >= NOTIF_RULES_SEED_VERSION) return@withTransaction
+
+            val existingByName = existing.associateBy { it.ruleName.trim().lowercase() }
+            defaults.forEach { def ->
+                val match = existingByName[def.ruleName.trim().lowercase()]
+                if (match == null) {
+                    automationDao.upsertNotificationRule(def)
+                } else {
+                    val existingPkgs = match.packageName.split(',', ';').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+                    val defaultPkgs = def.packageName.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
+                    val mergedPkgs = (existingPkgs + defaultPkgs.map { it.lowercase() }).distinct()
+                    val formattedPkgs = defaultPkgs.filter { it.lowercase() in mergedPkgs } +
+                        match.packageName.split(',', ';').map { it.trim() }.filter { tok ->
+                            tok.isNotEmpty() && defaultPkgs.none { it.equals(tok, ignoreCase = true) }
+                        }
+                    val mergedKeywords = (match.keywordTriggers + def.keywordTriggers).distinctBy { it.lowercase() }
+                    automationDao.updateNotificationRule(
+                        match.copy(
+                            packageName = formattedPkgs.joinToString(", "),
+                            amountRegex = if (match.amountRegex == """Rp\s*([0-9.,]+)""") def.amountRegex else match.amountRegex,
+                            merchantRegex = def.merchantRegex ?: match.merchantRegex,
+                            keywordTriggers = mergedKeywords,
+                            priority = maxOf(match.priority, def.priority)
+                        )
+                    )
+                }
+            }
         }
+        budgetPrefs.edit().putInt(KEY_NOTIF_RULES_SEED_VERSION, NOTIF_RULES_SEED_VERSION).apply()
     }
 
     override suspend fun saveNotificationRule(rule: NotificationRuleItem): Long = database.withTransaction {
@@ -850,6 +934,12 @@ class RoomFinanceRepository @Inject constructor(
             distinctIds.forEach { automationDao.deleteNotificationRuleById(it) }
         }
         return distinctIds.size
+    }
+
+    override suspend fun clearNotificationLogs() {
+        database.withTransaction {
+            automationDao.deleteAllNotificationLogs()
+        }
     }
 
     override suspend fun confirmDraftTransaction(transactionId: Long) {
@@ -1611,5 +1701,10 @@ class RoomFinanceRepository @Inject constructor(
             put("allocations", arr)
         }
         budgetPrefs.edit().putString("budget_settings_json", root.toString()).apply()
+    }
+
+    private companion object {
+        const val KEY_NOTIF_RULES_SEED_VERSION = "notif_rules_seed_version"
+        const val NOTIF_RULES_SEED_VERSION = 2
     }
 }

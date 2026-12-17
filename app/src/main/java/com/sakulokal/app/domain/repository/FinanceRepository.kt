@@ -7,6 +7,7 @@ import com.sakulokal.app.domain.model.BudgetSettings
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.DebtDirection
 import com.sakulokal.app.domain.model.DebtItem
+import com.sakulokal.app.domain.model.NotificationLogItem
 import com.sakulokal.app.domain.model.NotificationRuleItem
 import com.sakulokal.app.domain.model.ProductCatalogItem
 import com.sakulokal.app.domain.model.RecurringRule
@@ -33,6 +34,7 @@ interface FinanceRepository {
     fun observeDebts(): Flow<List<DebtItem>>
     fun observeProductCatalog(): Flow<List<ProductCatalogItem>>
     fun observeNotificationRules(): Flow<List<NotificationRuleItem>>
+    fun observeNotificationLogs(): Flow<List<NotificationLogItem>>
     fun observeAiSummaries(): Flow<List<AiSummaryRecord>>
 
     suspend fun completeOnboarding(
@@ -105,6 +107,7 @@ interface FinanceRepository {
     suspend fun saveNotificationRule(rule: NotificationRuleItem): Long
     suspend fun deleteNotificationRule(ruleId: Long)
     suspend fun deleteNotificationRules(ruleIds: Collection<Long>): Int
+    suspend fun clearNotificationLogs()
 
     suspend fun confirmDraftTransaction(transactionId: Long)
     suspend fun softDeleteTransaction(transactionId: Long): Transaction?

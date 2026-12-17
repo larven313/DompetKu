@@ -25,14 +25,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -135,7 +135,7 @@ fun HomeScreen(
                         )
                         IconButton(onClick = onToggleHideBalances) {
                             Icon(
-                                imageVector = if (hidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                imageVector = if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = if (hidden) "Tampilkan saldo" else "Sembunyikan saldo",
                                 tint = Color.White
                             )
@@ -211,7 +211,7 @@ fun HomeScreen(
                         .weight(1f)
                         .height(50.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
+                    Icon(Icons.Outlined.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Catat Transaksi")
                 }
@@ -221,7 +221,7 @@ fun HomeScreen(
                         .weight(1f)
                         .height(50.dp)
                 ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Scan Struk")
                 }
@@ -366,7 +366,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         IconButton(onClick = { selectedIds = emptySet() }) {
-                            Icon(Icons.Default.Close, contentDescription = "Batal pilih")
+                            Icon(Icons.Outlined.Close, contentDescription = "Batal pilih")
                         }
                         Text(
                             text = "${activeSelectedIds.size} dipilih",
@@ -391,7 +391,7 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.DeleteOutline,
+                                imageVector = Icons.Outlined.DeleteOutline,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -500,8 +500,8 @@ fun TransactionRowItem(
     }
     val rowIcon = when {
         displayCategory != null -> CategoryIconCatalog.iconForKey(displayCategory.iconKey)
-        tx.type == TransactionType.TRANSFER -> Icons.Default.SwapHoriz
-        else -> Icons.Default.Tune
+        tx.type == TransactionType.TRANSFER -> Icons.Outlined.SwapHoriz
+        else -> Icons.Outlined.Tune
     }
 
     val title = tx.merchantName.ifBlank {
@@ -629,7 +629,7 @@ fun TransactionRowItem(
             } else {
                 IconButton(onClick = onDelete) {
                     Icon(
-                        imageVector = Icons.Default.DeleteOutline,
+                        imageVector = Icons.Outlined.DeleteOutline,
                         contentDescription = "Hapus transaksi"
                     )
                 }

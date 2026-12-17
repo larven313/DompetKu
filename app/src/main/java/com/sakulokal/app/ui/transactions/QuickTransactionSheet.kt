@@ -34,25 +34,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -373,7 +373,7 @@ fun QuickTransactionSheet(
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Tutup")
+                    Icon(Icons.Outlined.Close, contentDescription = "Tutup")
                 }
             }
 
@@ -383,9 +383,9 @@ fun QuickTransactionSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val types = listOf(
-                    Triple(TransactionType.EXPENSE, "Pengeluaran", Icons.Default.ArrowUpward),
-                    Triple(TransactionType.INCOME, "Pemasukan", Icons.Default.ArrowDownward),
-                    Triple(TransactionType.TRANSFER, "Transfer", Icons.Default.SwapHoriz)
+                    Triple(TransactionType.EXPENSE, "Pengeluaran", Icons.Outlined.ArrowUpward),
+                    Triple(TransactionType.INCOME, "Pemasukan", Icons.Outlined.ArrowDownward),
+                    Triple(TransactionType.TRANSFER, "Transfer", Icons.Outlined.SwapHoriz)
                 )
                 types.forEach { (type, label, icon) ->
                     val selected = selectedType == type
@@ -437,7 +437,7 @@ fun QuickTransactionSheet(
                             .fillMaxWidth()
                             .height(48.dp)
                     ) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(if (isScanning) "Membaca struk..." else "Scan Struk Pembayaran")
                     }
@@ -451,7 +451,7 @@ fun QuickTransactionSheet(
                                 onClick = { requestCameraOrLaunch() },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Kamera")
                             }
@@ -459,7 +459,7 @@ fun QuickTransactionSheet(
                                 onClick = { galleryLauncher.launch("image/*") },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Galeri")
                             }
@@ -483,7 +483,7 @@ fun QuickTransactionSheet(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        Icons.Default.CheckCircle,
+                                        Icons.Outlined.CheckCircle,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
@@ -677,7 +677,7 @@ fun QuickTransactionSheet(
                                         Box(contentAlignment = Alignment.Center) {
                                             if (isBackspace) {
                                                 Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.Backspace,
+                                                    imageVector = Icons.AutoMirrored.Outlined.Backspace,
                                                     contentDescription = "Hapus digit",
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -831,7 +831,7 @@ fun QuickTransactionSheet(
                             showAddCategoryDialog = true
                         }
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Kategori Baru")
                     }
@@ -941,7 +941,7 @@ fun QuickTransactionSheet(
                             }
                             if (splitRows.size > 2) {
                                 IconButton(onClick = { splitRows.removeAt(index) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Hapus pecahan")
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Hapus pecahan")
                                 }
                             }
                         }
@@ -952,7 +952,7 @@ fun QuickTransactionSheet(
                             splitRows.add(DraftSplitRow(firstCatId, "", ""))
                         }
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
+                        Icon(Icons.Outlined.Add, contentDescription = null)
                         Text("Tambah Pecahan")
                     }
                 }
@@ -975,7 +975,7 @@ fun QuickTransactionSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.CalendarMonth,
+                            imageVector = Icons.Outlined.CalendarMonth,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )
@@ -999,7 +999,7 @@ fun QuickTransactionSheet(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -1032,7 +1032,7 @@ fun QuickTransactionSheet(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Repeat,
+                                    imageVector = Icons.Outlined.Repeat,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -1355,7 +1355,7 @@ private fun CategoryDropdownField(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier.height(30.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(3.dp))
                     Text(trailingActionLabel, style = MaterialTheme.typography.labelMedium)
                 }
@@ -1422,7 +1422,7 @@ private fun CategoryDropdownField(
                     }
 
                     Icon(
-                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
@@ -1448,7 +1448,7 @@ private fun CategoryDropdownField(
                         trailingIcon = {
                             if (selectedId == null) {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    imageVector = Icons.Outlined.Check,
                                     contentDescription = "Terpilih",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
@@ -1513,7 +1513,7 @@ private fun CategoryDropdownField(
                             ) {
                                 if (isSelected) {
                                     Icon(
-                                        imageVector = Icons.Default.Check,
+                                        imageVector = Icons.Outlined.Check,
                                         contentDescription = "Terpilih",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(16.dp)
@@ -1528,7 +1528,7 @@ private fun CategoryDropdownField(
                                         modifier = Modifier.size(30.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Edit,
+                                            imageVector = Icons.Outlined.Edit,
                                             contentDescription = "Ubah ${cat.name}",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(16.dp)
@@ -1544,7 +1544,7 @@ private fun CategoryDropdownField(
                                         modifier = Modifier.size(30.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.DeleteOutline,
+                                            imageVector = Icons.Outlined.DeleteOutline,
                                             contentDescription = "Hapus ${cat.name}",
                                             tint = MaterialTheme.colorScheme.error,
                                             modifier = Modifier.size(16.dp)

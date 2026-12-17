@@ -1172,12 +1172,12 @@ export const NotificationParserSection: React.FC<{
   onCreateDraftFromTest: (amountIdr: number, note: string, walletId: number, direction: 'EXPENSE' | 'INCOME') => void;
 }> = ({ rules, wallets, onToggleRule, onAddRule, onDeleteRule, onDeleteRules, onCreateDraftFromTest }) => {
   const [sampleText, setSampleText] = useState(
-    'Pembayaran QRIS sebesar Rp65.000 di Warung Mbak Yanti berhasil dari BCA Mobile.'
+    'BYOND by BSI - Transaksi Pembayaran QRIS MPM Kamu Berhasil\nNominal Transaksi\nRp 105.000,00\nTanggal\n17 Des 2026'
   );
   const [testRuleId, setTestRuleId] = useState<number>(rules[0]?.id ?? 0);
   const [ruleName, setRuleName] = useState('');
-  const [pkgName, setPkgName] = useState('com.bca');
-  const [regexStr, setRegexStr] = useState('Rp\\s*([\\d.,]+)');
+  const [pkgName, setPkgName] = useState('id.co.bankbsi.byond, com.google.android.gm');
+  const [regexStr, setRegexStr] = useState('(?:Rp|IDR)\\s*([\\d.,]+)');
   const [confirmDeleteRules, setConfirmDeleteRules] = useState(false);
 
   const visibleRuleIds = useMemo(() => rules.map((r) => r.id), [rules]);
@@ -1188,10 +1188,12 @@ export const NotificationParserSection: React.FC<{
   const parseResult = useMemo(() => {
     if (!activeRule || !sampleText.trim()) return null;
     try {
-      const re = new RegExp(activeRule.amountRegex, 'i');
+      const re = new RegExp(activeRule.amountRegex, 'im');
       const m = sampleText.match(re);
-      if (!m || !m[1]) return { ok: false as const, message: 'Pola nominal tidak cocok pada teks contoh.' };
-      const cleanDigits = m[1].replace(/[.,]\d{2}$/, '').replace(/\D/g, '');
+      const captured = m?.[1] ?? m?.[0];
+      if (!m || !captured) return { ok: false as const, message: 'Pola nominal tidak cocok pada teks contoh.' };
+      const trimmed = captured.trim().replace(/[.,;:]+$/, '');
+      const cleanDigits = trimmed.replace(/[.,]\d{1,2}$/, '').replace(/\D/g, '');
       const amountIdr = Number(cleanDigits || 0);
       if (amountIdr <= 0) return { ok: false as const, message: 'Nominal terbaca Rp0.' };
       return { ok: true as const, amountIdr, matchedText: m[0] };
@@ -1205,9 +1207,9 @@ export const NotificationParserSection: React.FC<{
       <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-bold text-slate-900">Allowlist Parser Notifikasi M-Banking &amp; E-Wallet</h1>
+            <h1 className="text-lg font-bold text-slate-900">Allowlist Parser Notifikasi M-Banking, E-Wallet &amp; Email</h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tap &amp; tahan aturan untuk memilih banyak sekaligus.
+              Tap &amp; tahan aturan untuk memilih banyak sekaligus. Mendukung package majemuk (pisah koma) termasuk Gmail.
             </p>
           </div>
           {rules.length > 0 && (
@@ -1234,7 +1236,7 @@ export const NotificationParserSection: React.FC<{
               packageName: pkgName.trim(),
               mode: 'DRAFT_QUEUE',
               direction: 'EXPENSE',
-              amountRegex: regexStr.trim() || 'Rp\\s*([\\d.,]+)',
+              amountRegex: regexStr.trim() || '(?:Rp|IDR)\\s*([\\d.,]+)',
               merchantRegex: '',
               defaultWalletId: wallets[0]?.id ?? 1,
               isEnabled: true,
@@ -1247,7 +1249,7 @@ export const NotificationParserSection: React.FC<{
             type="text"
             value={ruleName}
             onChange={(e) => setRuleName(e.target.value)}
-            placeholder="Nama aturan (misal: QRIS Livin)"
+            placeholder="Nama aturan (misal: BYOND by BSI Keluar)"
             className="sm:col-span-4 min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs bg-white"
             required
           />
@@ -1255,7 +1257,7 @@ export const NotificationParserSection: React.FC<{
             type="text"
             value={pkgName}
             onChange={(e) => setPkgName(e.target.value)}
-            placeholder="Package Android (com.bca)"
+            placeholder="Package Android (pisah koma, mis. com.shopee.id, com.google.android.gm)"
             className="sm:col-span-4 min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-mono-num bg-white"
             required
           />
@@ -1358,7 +1360,36 @@ export const NotificationParserSection: React.FC<{
       </section>
 
       <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-3.5">
-        <h2 className="text-base font-bold text-slate-900">Uji Pola Regex Notifikasi</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold text-slate-900">Uji Pola Regex Notifikasi</h2>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setSampleText(
+                  'BYOND by BSI - Transaksi Pembayaran QRIS MPM Kamu Berhasil\nNominal Transaksi\nRp 105.000,00\nTanggal\n17 Des 2026'
+                )
+              }
+              className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Contoh BYOND BSI
+            </button>
+            <button
+              type="button"
+              onClick={() => setSampleText('Pembayaran ShopeePay Rp 42.500 di Alfamart berhasil.')}
+              className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Contoh ShopeePay
+            </button>
+            <button
+              type="button"
+              onClick={() => setSampleText('Pembayaran QRIS sebesar Rp65.000 di Warung Mbak Yanti berhasil dari BCA Mobile.')}
+              className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Contoh BCA
+            </button>
+          </div>
+        </div>
         {rules.length > 0 && (
           <select
             value={activeRule?.id ?? ''}
@@ -1376,7 +1407,7 @@ export const NotificationParserSection: React.FC<{
           value={sampleText}
           onChange={(e) => setSampleText(e.target.value)}
           rows={3}
-          placeholder="Tempel teks notifikasi m-banking atau e-wallet..."
+          placeholder="Tempel teks notifikasi m-banking, e-wallet, atau Gmail..."
           className="w-full p-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-emerald-700"
         />
         {parseResult && (

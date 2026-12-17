@@ -26,25 +26,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.ImportExport
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.NotificationsNone
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RequestQuote
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.TrackChanges
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.ImportExport
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.RequestQuote
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.TrackChanges
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -60,6 +60,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
@@ -125,20 +126,20 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
 private enum class MainTab(val label: String, val icon: ImageVector) {
-    HOME("Beranda", Icons.Default.Home),
-    TRANSACTIONS("Transaksi", Icons.AutoMirrored.Filled.ReceiptLong),
-    WALLETS("Dompet", Icons.Default.AccountBalanceWallet),
-    PLANS("Rencana", Icons.Default.TrackChanges)
+    HOME("Beranda", Icons.Outlined.Home),
+    TRANSACTIONS("Transaksi", Icons.AutoMirrored.Outlined.ReceiptLong),
+    WALLETS("Dompet", Icons.Outlined.AccountBalanceWallet),
+    PLANS("Rencana", Icons.Outlined.TrackChanges)
 }
 
 private enum class DrawerRoute(val title: String, val icon: ImageVector) {
-    CATEGORIES("Kelola Kategori & Subkategori", Icons.Default.Category),
-    RECURRING_AND_GOALS("Tagihan Berulang & Target Tabungan", Icons.Default.Repeat),
-    DEBTS("Buku Utang & Piutang", Icons.Default.RequestQuote),
-    BARCODE_CATALOG("Katalog Barcode Produk", Icons.Default.QrCode2),
-    NOTIFICATIONS("Otomatisasi & Parser Notifikasi", Icons.Default.NotificationsActive),
-    IMPORT_EXPORT("Import & Export Data", Icons.Default.ImportExport),
-    SETTINGS("Pengaturan", Icons.Default.Settings)
+    CATEGORIES("Kelola Kategori & Subkategori", Icons.Outlined.Category),
+    RECURRING_AND_GOALS("Tagihan Berulang & Target Tabungan", Icons.Outlined.Repeat),
+    DEBTS("Buku Utang & Piutang", Icons.Outlined.RequestQuote),
+    BARCODE_CATALOG("Katalog Barcode Produk", Icons.Outlined.QrCode2),
+    NOTIFICATIONS("Otomatisasi & Parser Notifikasi", Icons.Outlined.NotificationsActive),
+    IMPORT_EXPORT("Import & Export Data", Icons.Outlined.ImportExport),
+    SETTINGS("Pengaturan", Icons.Outlined.Settings)
 }
 
 @AndroidEntryPoint
@@ -241,11 +242,12 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
         showTransactionSheet = true
     }
 
-    BackHandler(enabled = drawerState.isOpen || activeDrawerRoute != null || showExpenseAnalytics) {
+    BackHandler(enabled = drawerState.isOpen || activeDrawerRoute != null || showExpenseAnalytics || currentTab != MainTab.HOME) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
             showExpenseAnalytics -> showExpenseAnalytics = false
             activeDrawerRoute != null -> activeDrawerRoute = null
+            currentTab != MainTab.HOME -> currentTab = MainTab.HOME
         }
     }
 
@@ -378,7 +380,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                     }
 
                     NavigationDrawerItem(
-                        icon = { Icon(Icons.Default.AutoFixHigh, contentDescription = null) },
+                        icon = { Icon(Icons.Outlined.AutoFixHigh, contentDescription = null) },
                         label = { Text("Muat / Bersihkan Data Contoh", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         selected = false,
                         onClick = {
@@ -435,7 +437,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                                 }
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                     contentDescription = "Kembali"
                                 )
                             }
@@ -444,7 +446,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                                 onClick = { scope.launch { drawerState.open() } }
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Menu,
+                                    imageVector = Icons.Outlined.Menu,
                                     contentDescription = "Buka Menu Navigasi"
                                 )
                             }
@@ -470,7 +472,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                                         }
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.NotificationsNone,
+                                            imageVector = Icons.Outlined.NotificationsNone,
                                             contentDescription = "Antrean Draft Transaksi"
                                         )
                                     }
@@ -479,9 +481,9 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                                 IconButton(onClick = homeViewModel::toggleHideBalances) {
                                     Icon(
                                         imageVector = if (homeState.preferences.hideBalances) {
-                                            Icons.Default.VisibilityOff
+                                            Icons.Outlined.VisibilityOff
                                         } else {
-                                            Icons.Default.Visibility
+                                            Icons.Outlined.Visibility
                                         },
                                         contentDescription = if (homeState.preferences.hideBalances) {
                                             "Tampilkan Nominal Saldo"
@@ -497,12 +499,20 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
             },
             bottomBar = {
                 if (activeDrawerRoute == null && !showExpenseAnalytics) {
+                    val navItemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     NavigationBar {
                         NavigationBarItem(
                             selected = currentTab == MainTab.HOME,
                             onClick = { currentTab = MainTab.HOME },
+                            colors = navItemColors,
                             icon = { Icon(MainTab.HOME.icon, contentDescription = MainTab.HOME.label) },
-                            label = { Text(MainTab.HOME.label) }
+                            label = { Text(MainTab.HOME.label, maxLines = 1) }
                         )
                         NavigationBarItem(
                             selected = currentTab == MainTab.TRANSACTIONS,
@@ -510,14 +520,16 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                                 txInitialSubTab = 0
                                 currentTab = MainTab.TRANSACTIONS
                             },
+                            colors = navItemColors,
                             icon = { Icon(MainTab.TRANSACTIONS.icon, contentDescription = MainTab.TRANSACTIONS.label) },
-                            label = { Text(MainTab.TRANSACTIONS.label) }
+                            label = { Text(MainTab.TRANSACTIONS.label, maxLines = 1) }
                         )
 
                         // Tombol + terpusat di bottom bar (menggantikan tombol Catat Cepat di header atas)
                         NavigationBarItem(
                             selected = false,
                             onClick = { openNewTransactionSheet() },
+                            colors = navItemColors,
                             icon = {
                                 Surface(
                                     shape = CircleShape,
@@ -528,26 +540,28 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Default.Add,
+                                            imageVector = Icons.Outlined.Add,
                                             contentDescription = "Tambah Transaksi"
                                         )
                                     }
                                 }
                             },
-                            label = { Text("Tambah") }
+                            label = { Text("Tambah", maxLines = 1) }
                         )
 
                         NavigationBarItem(
                             selected = currentTab == MainTab.WALLETS,
                             onClick = { currentTab = MainTab.WALLETS },
+                            colors = navItemColors,
                             icon = { Icon(MainTab.WALLETS.icon, contentDescription = MainTab.WALLETS.label) },
-                            label = { Text(MainTab.WALLETS.label) }
+                            label = { Text(MainTab.WALLETS.label, maxLines = 1) }
                         )
                         NavigationBarItem(
                             selected = currentTab == MainTab.PLANS,
                             onClick = { currentTab = MainTab.PLANS },
+                            colors = navItemColors,
                             icon = { Icon(MainTab.PLANS.icon, contentDescription = MainTab.PLANS.label) },
-                            label = { Text(MainTab.PLANS.label) }
+                            label = { Text(MainTab.PLANS.label, maxLines = 1) }
                         )
                     }
                 }
@@ -625,6 +639,9 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         rules = drawerStateUi.notificationRules,
                         onSaveRule = drawerViewModel::saveNotificationRule,
                         onDeleteRule = drawerViewModel::deleteNotificationRule,
+                        logs = drawerStateUi.notificationLogs,
+                        wallets = homeState.wallets,
+                        onClearLogs = drawerViewModel::clearNotificationLogs,
                         onDeleteRules = drawerViewModel::deleteNotificationRules
                     )
 
@@ -873,7 +890,7 @@ private fun PinUnlockGate(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
-                imageVector = Icons.Default.Lock,
+                imageVector = Icons.Outlined.Lock,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(48.dp)

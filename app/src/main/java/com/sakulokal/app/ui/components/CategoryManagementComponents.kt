@@ -27,11 +27,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -304,7 +304,7 @@ fun CategoryEditorDialog(
                                 onClick = { iconPickerLauncher.launch("image/*") },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (customImportedIconKey != null) "Ganti File Ikon" else "Pilih / Impor File Ikon")
                             }
@@ -342,7 +342,7 @@ fun CategoryEditorDialog(
                         ) {
                             if (active) {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    imageVector = Icons.Outlined.Check,
                                     contentDescription = "Warna terpilih",
                                     tint = Color.White,
                                     modifier = Modifier.size(16.dp)
@@ -505,7 +505,7 @@ fun CategoryManagementCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.height(36.dp)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Kategori", style = MaterialTheme.typography.labelMedium)
                     }
@@ -640,7 +640,7 @@ fun CategoryManagementCard(
                                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                             modifier = Modifier.height(32.dp)
                                         ) {
-                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                                             Spacer(modifier = Modifier.width(2.dp))
                                             Text("Sub", style = MaterialTheme.typography.labelMedium)
                                         }
@@ -649,7 +649,7 @@ fun CategoryManagementCard(
                                             modifier = Modifier.size(34.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Edit,
+                                                imageVector = Icons.Outlined.Edit,
                                                 contentDescription = "Ubah ${parent.name}",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
@@ -660,7 +660,7 @@ fun CategoryManagementCard(
                                             modifier = Modifier.size(34.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.DeleteOutline,
+                                                imageVector = Icons.Outlined.DeleteOutline,
                                                 contentDescription = "Hapus ${parent.name}",
                                                 tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(18.dp)
@@ -749,7 +749,7 @@ fun CategoryManagementCard(
                                                         modifier = Modifier.size(30.dp)
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Default.Edit,
+                                                            imageVector = Icons.Outlined.Edit,
                                                             contentDescription = "Ubah ${child.name}",
                                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                             modifier = Modifier.size(16.dp)
@@ -760,7 +760,7 @@ fun CategoryManagementCard(
                                                         modifier = Modifier.size(30.dp)
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Default.DeleteOutline,
+                                                            imageVector = Icons.Outlined.DeleteOutline,
                                                             contentDescription = "Hapus ${child.name}",
                                                             tint = MaterialTheme.colorScheme.error,
                                                             modifier = Modifier.size(16.dp)

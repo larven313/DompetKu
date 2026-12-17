@@ -8,6 +8,7 @@ import com.sakulokal.app.domain.model.AppPreferences
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.DebtDirection
 import com.sakulokal.app.domain.model.DebtItem
+import com.sakulokal.app.domain.model.NotificationLogItem
 import com.sakulokal.app.domain.model.NotificationRuleItem
 import com.sakulokal.app.domain.model.ProductCatalogItem
 import com.sakulokal.app.domain.model.RecurringRule
@@ -53,6 +54,7 @@ data class DrawerUiState(
     val debts: List<DebtItem> = emptyList(),
     val productCatalog: List<ProductCatalogItem> = emptyList(),
     val notificationRules: List<NotificationRuleItem> = emptyList(),
+    val notificationLogs: List<NotificationLogItem> = emptyList(),
     val aiConfig: AiConfigState = AiConfigState(),
     val statusMessage: String? = null
 )
@@ -69,6 +71,7 @@ private data class DrawerExtraBundle(
     val debts: List<DebtItem>,
     val productCatalog: List<ProductCatalogItem>,
     val notificationRules: List<NotificationRuleItem>,
+    val notificationLogs: List<NotificationLogItem>,
     val aiConfig: AiConfigState,
     val statusMessage: String?
 )
@@ -92,13 +95,25 @@ class DrawerViewModel @Inject constructor(
     }
 
     private val extraFlow = combine(
-        repository.observeDebts(),
-        repository.observeProductCatalog(),
-        repository.observeNotificationRules(),
+        combine(
+            repository.observeDebts(),
+            repository.observeProductCatalog(),
+            repository.observeNotificationRules(),
+            repository.observeNotificationLogs()
+        ) { debts, catalog, rules, logs ->
+            Triple(debts, catalog, rules to logs)
+        },
         aiConfigStorage.configState,
         statusMessage
-    ) { debts, catalog, rules, aiConfig, msg ->
-        DrawerExtraBundle(debts, catalog, rules, aiConfig, msg)
+    ) { firstPart, aiConfig, msg ->
+        DrawerExtraBundle(
+            debts = firstPart.first,
+            productCatalog = firstPart.second,
+            notificationRules = firstPart.third.first,
+            notificationLogs = firstPart.third.second,
+            aiConfig = aiConfig,
+            statusMessage = msg
+        )
     }
 
     val uiState: StateFlow<DrawerUiState> = combine(baseFlow, extraFlow) { base, extra ->
@@ -111,6 +126,7 @@ class DrawerViewModel @Inject constructor(
             debts = extra.debts,
             productCatalog = extra.productCatalog,
             notificationRules = extra.notificationRules,
+            notificationLogs = extra.notificationLogs,
             aiConfig = extra.aiConfig,
             statusMessage = extra.statusMessage
         )
@@ -254,6 +270,13 @@ class DrawerViewModel @Inject constructor(
             if (count > 0) {
                 statusMessage.value = "$count aturan notifikasi dihapus"
             }
+        }
+    }
+
+    fun clearNotificationLogs() {
+        viewModelScope.launch {
+            repository.clearNotificationLogs()
+            statusMessage.value = "Riwayat deteksi notifikasi dibersihkan"
         }
     }
 
