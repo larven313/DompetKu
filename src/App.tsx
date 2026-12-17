@@ -956,7 +956,7 @@ export default function App() {
         const lower = clean.toLowerCase();
         const inferredType: WalletType =
           detectedBrand?.defaultWalletType ??
-          (lower.includes('cash') || lower.includes('tunai')
+          (lower.includes('cash') || lower.includes('tunai') || lower === 'kas'
             ? 'CASH'
             : lower.includes('kredit')
             ? 'CREDIT_CARD'

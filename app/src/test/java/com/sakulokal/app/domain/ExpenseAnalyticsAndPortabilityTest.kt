@@ -58,6 +58,26 @@ class ExpenseAnalyticsAndPortabilityTest {
     }
 
     @Test
+    fun csvParserHandlesSignedAmountReportsAndSubCategoryDash() {
+        val csv = """
+            Tanggal (DD-MM-YYYY),Kategori,Keterangan,Sumber Keuangan,Jumlah (Rp.)
+            02-05-2026,Makan dan Minum,nasi ayam,kas,-19000
+            26-05-2026,Gaji,gaji petik,kas,5228300
+            09-06-2026,Lainnya - Hutang,om menghutang,kas,-1000000
+        """.trimIndent()
+
+        val entries = PortabilityParsers.parseCsvText(csv)
+        assertThat(entries).hasSize(3)
+        assertThat(entries[0].type).isEqualTo(TransactionType.EXPENSE)
+        assertThat(entries[0].amountIdr).isEqualTo(19_000L)
+        assertThat(entries[0].note).isEqualTo("nasi ayam")
+        assertThat(entries[1].type).isEqualTo(TransactionType.INCOME)
+        assertThat(entries[1].amountIdr).isEqualTo(5_228_300L)
+        assertThat(entries[2].categoryName).isEqualTo("Lainnya")
+        assertThat(entries[2].subCategoryName).isEqualTo("Hutang")
+    }
+
+    @Test
     fun pdfLineParserExtractsDatedTransactions() {
         val samplePdfText = """
             Laporan Keuangan DompetKu

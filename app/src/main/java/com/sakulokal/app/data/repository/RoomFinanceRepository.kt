@@ -885,7 +885,7 @@ class RoomFinanceRepository @Inject constructor(
                 walletsByName[key]?.let { return it }
 
                 val inferredType = when {
-                    key.contains("cash") || key.contains("tunai") -> WalletType.CASH
+                    key.contains("cash") || key.contains("tunai") || key == "kas" -> WalletType.CASH
                     key.contains("ovo") || key.contains("gopay") || key.contains("dana") ||
                         key.contains("shopee") || key.contains("linkaja") -> WalletType.EWALLET
                     key.contains("kredit") || key.contains("credit") -> WalletType.CREDIT_CARD

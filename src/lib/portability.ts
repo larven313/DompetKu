@@ -419,6 +419,10 @@ function mapMatrixToEntries(matrix: Array<Array<unknown>>): ImportedEntry[] {
   const noteCol = findCol('catatan', 'keterangan', 'note');
   const receiptCol = findCol('kode struk', 'struk', 'receipt');
 
+  const hasSignedAmounts =
+    typeCol < 0 &&
+    dataRows.some((row) => parseRupiahWithSign(String(row[amountCol] ?? '')).negative);
+
   const out: ImportedEntry[] = [];
   for (const row of dataRows) {
     const rawAmount = String(row[amountCol] ?? '');
@@ -439,11 +443,19 @@ function mapMatrixToEntries(matrix: Array<Array<unknown>>): ImportedEntry[] {
       txType = 'INCOME';
     } else if (negative) {
       txType = 'EXPENSE';
+    } else if (!rawType && (hasSignedAmounts || rawAmount.trim().startsWith('+'))) {
+      txType = 'INCOME';
     }
 
     const fee = feeCol >= 0 ? parseRupiahWithSign(String(row[feeCol] ?? '')).amount : 0;
-    const cat = catCol >= 0 ? String(row[catCol] ?? '').trim() : '';
-    const sub = subCatCol >= 0 ? String(row[subCatCol] ?? '').trim() : '';
+    const rawCat = catCol >= 0 ? String(row[catCol] ?? '').trim() : '';
+    let cat = rawCat;
+    let sub = subCatCol >= 0 ? String(row[subCatCol] ?? '').trim() : '';
+    if (!sub && subCatCol < 0 && rawCat.includes(' - ')) {
+      const [pCat, pSub] = rawCat.split(' - ', 2);
+      cat = pCat.trim();
+      sub = pSub.trim();
+    }
     const title = titleCol >= 0 ? String(row[titleCol] ?? '').trim() : '';
 
     out.push({

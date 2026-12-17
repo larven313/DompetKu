@@ -155,6 +155,10 @@ object PortabilityParsers {
         val noteCol = findCol("catatan", "keterangan", "note", "memo")
         val receiptCol = findCol("kode struk", "struk", "receipt", "ref")
 
+        val hasSignedAmounts = typeCol < 0 && dataRows.any { row ->
+            parseRupiahStringWithSign(row.getOrNull(amountCol).orEmpty()).second
+        }
+
         val entries = mutableListOf<ImportedTransactionEntry>()
         for (row in dataRows) {
             val rawAmount = row.getOrNull(amountCol).orEmpty()
@@ -162,7 +166,12 @@ object PortabilityParsers {
             if (parsedAbsAmount <= 0L) continue
 
             val rawType = if (typeCol >= 0) row.getOrNull(typeCol).orEmpty() else ""
-            val resolvedType = parseTransactionType(rawType, isNegativeAmount, row.getOrNull(destWalletCol))
+            val resolvedType = parseTransactionType(
+                rawType = rawType,
+                isNegativeAmount = isNegativeAmount,
+                hasPositiveIndicator = hasSignedAmounts || rawAmount.trim().startsWith("+"),
+                destWallet = row.getOrNull(destWalletCol)
+            )
 
             val rawDate = row.getOrNull(dateCol).orEmpty()
             val occurredAt = parseDateString(rawDate) ?: System.currentTimeMillis()
@@ -174,8 +183,14 @@ object PortabilityParsers {
                 "Uang Cash"
             }
             val destWallet = if (destWalletCol >= 0) row.getOrNull(destWalletCol)?.trim()?.ifBlank { null } else null
-            val cat = if (categoryCol >= 0) row.getOrNull(categoryCol)?.trim()?.ifBlank { null } else null
-            val subCat = if (subCategoryCol >= 0) row.getOrNull(subCategoryCol)?.trim()?.ifBlank { null } else null
+            val rawCat = if (categoryCol >= 0) row.getOrNull(categoryCol)?.trim()?.ifBlank { null } else null
+            var cat = rawCat
+            var subCat = if (subCategoryCol >= 0) row.getOrNull(subCategoryCol)?.trim()?.ifBlank { null } else null
+            if (subCat == null && subCategoryCol < 0 && rawCat != null && rawCat.contains(" - ")) {
+                val parts = rawCat.split(" - ", limit = 2)
+                cat = parts[0].trim().ifBlank { null }
+                subCat = parts.getOrNull(1)?.trim()?.ifBlank { null }
+            }
             val title = if (titleCol >= 0) row.getOrNull(titleCol).orEmpty().trim() else ""
             val note = if (noteCol >= 0) row.getOrNull(noteCol).orEmpty().trim() else ""
             val receipt = if (receiptCol >= 0) row.getOrNull(receiptCol)?.trim()?.ifBlank { null } else null
@@ -190,8 +205,8 @@ object PortabilityParsers {
                     destinationWalletName = destWallet,
                     categoryName = cat,
                     subCategoryName = subCat,
-                    merchantName = title.ifBlank { cat ?: "Transaksi Impor" },
-                    note = note,
+                    merchantName = if (resolvedType == TransactionType.TRANSFER) title.ifBlank { "Transfer" } else "",
+                    note = note.ifBlank { title },
                     receiptCode = receipt
                 )
             )
@@ -292,6 +307,7 @@ object PortabilityParsers {
     private fun parseTransactionType(
         rawType: String,
         isNegativeAmount: Boolean,
+        hasPositiveIndicator: Boolean,
         destWallet: String?
     ): TransactionType {
         val t = rawType.trim().lowercase()
@@ -301,6 +317,7 @@ object PortabilityParsers {
             t.contains("pengeluaran") || t.contains("expense") || t.contains("keluar") || t == "db" || t == "debit" -> TransactionType.EXPENSE
             !destWallet.isNullOrBlank() -> TransactionType.TRANSFER
             isNegativeAmount -> TransactionType.EXPENSE
+            hasPositiveIndicator -> TransactionType.INCOME
             else -> TransactionType.EXPENSE
         }
     }
