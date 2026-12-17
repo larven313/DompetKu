@@ -207,7 +207,17 @@ object NotificationRegexEvaluator {
                 .getOrNull()
                 ?.let { m -> (m.groupValues.drop(1).firstOrNull { it.isNotBlank() } ?: m.value).trim() }
         }.orEmpty()
+            .lineSequence()
+            .firstOrNull()
+            .orEmpty()
             .replace(Regex("""\s+"""), " ")
+            .replace(
+                Regex(
+                    """\s+(?:berhasil|sukses|selesai|telah|sebesar|senilai|pada|tanggal|tgl|dari|via|dengan)\b.*$""",
+                    RegexOption.IGNORE_CASE
+                ),
+                ""
+            )
             .trim(' ', '.', ',', '-', ':')
 
         val merchant = rawMerchant.ifBlank {

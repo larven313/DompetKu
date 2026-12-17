@@ -1396,12 +1396,9 @@ class RoomFinanceRepository @Inject constructor(
             endMillis = endMillis
         )
 
-        val apiKey = aiConfigStorage.getGeminiApiKey()
-        val shouldUseRemote = !apiKey.isNullOrBlank() &&
-            (forceRefresh || aiConfigStorage.isDailyAutoSummaryEnabled())
-
-        val generated = if (shouldUseRemote && apiKey != null) {
-            geminiAiSummaryClient.generateStructuredSummary(apiKey, payload, now)
+        val validApiKey = aiConfigStorage.getGeminiApiKey()?.takeIf { it.isNotBlank() }
+        val generated = if (validApiKey != null && (forceRefresh || aiConfigStorage.isDailyAutoSummaryEnabled())) {
+            geminiAiSummaryClient.generateStructuredSummary(validApiKey, payload, now)
                 .getOrElse { LocalFinancialSummaryGenerator.generate(payload, now) }
         } else {
             LocalFinancialSummaryGenerator.generate(payload, now)
