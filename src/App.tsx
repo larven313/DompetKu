@@ -57,14 +57,17 @@ import {
 } from './lib/aiSummary';
 import { presentTransactionNominal } from './lib/nominalColors';
 import {
+  ExportDatePreset,
   exportEncryptedBackup,
   exportTemplateCsv,
   exportTransactionsCsv,
   exportTransactionsPdf,
   exportTransactionsXlsx,
+  filterTransactionsForExport,
   importEncryptedBackup,
   ImportedEntry,
   parseImportedFile,
+  resolveExportDateRange,
 } from './lib/portability';
 import { detectBrandByName } from './lib/walletBrands';
 import {
@@ -489,7 +492,22 @@ export default function App() {
   const [showTypeCategoryPopup, setShowTypeCategoryPopup] = useState(false);
 
   const [pendingImport, setPendingImport] = useState<{ fileName: string; entries: ImportedEntry[] } | null>(null);
+  const [exportRangePreset, setExportRangePreset] = useState<ExportDatePreset>('ALL_TIME');
+  const [exportCustomStartDate, setExportCustomStartDate] = useState<string>(() =>
+    toDateInputValue(new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime())
+  );
+  const [exportCustomEndDate, setExportCustomEndDate] = useState<string>(() => toDateInputValue(Date.now()));
   const [toast, setToast] = useState<{ message: string; undoTxId?: number } | null>(null);
+
+  const exportDateRange = useMemo(
+    () => resolveExportDateRange(exportRangePreset, exportCustomStartDate, exportCustomEndDate),
+    [exportRangePreset, exportCustomStartDate, exportCustomEndDate]
+  );
+
+  const exportFilteredTransactions = useMemo(
+    () => filterTransactionsForExport(state.transactions, exportDateRange),
+    [state.transactions, exportDateRange]
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -2143,16 +2161,88 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="space-y-2.5">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Export Laporan Offline
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Export Laporan Offline
+                      </p>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Pilih rentang waktu transaksi untuk diekspor ke CSV, Excel, atau PDF.
+                      </p>
+                    </div>
+                    <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700">
+                      {exportFilteredTransactions.length} transaksi
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        { id: 'TODAY', label: 'Hari Ini' },
+                        { id: 'THIS_WEEK', label: 'Minggu Ini' },
+                        { id: 'THIS_MONTH', label: 'Bulan Ini' },
+                        { id: 'ALL_TIME', label: 'Sepanjang Masa' },
+                        { id: 'CUSTOM', label: 'Custom' },
+                      ] as Array<{ id: ExportDatePreset; label: string }>
+                    ).map((opt) => {
+                      const active = exportRangePreset === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setExportRangePreset(opt.id)}
+                          className={`min-h-[38px] px-3.5 rounded-xl text-xs sm:text-sm font-semibold border transition-colors ${
+                            active
+                              ? 'bg-emerald-700 border-emerald-700 text-white'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {exportRangePreset === 'CUSTOM' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <label className="block space-y-1">
+                        <span className="text-xs font-medium text-slate-600">Dari Tanggal</span>
+                        <input
+                          type="date"
+                          value={exportCustomStartDate}
+                          onChange={(e) => setExportCustomStartDate(e.target.value)}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-800"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs font-medium text-slate-600">Sampai Tanggal</span>
+                        <input
+                          type="date"
+                          value={exportCustomEndDate}
+                          onChange={(e) => setExportCustomEndDate(e.target.value)}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-800"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <p className="text-xs text-slate-500">
+                    Periode aktif: <span className="font-semibold text-slate-700">{exportDateRange.label}</span>
                   </p>
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
                       onClick={() => {
-                        exportTransactionsCsv(state.transactions, state.wallets, state.categories);
-                        setToast({ message: 'File CSV transaksi berhasil diunduh' });
+                        if (exportFilteredTransactions.length === 0) {
+                          setToast({ message: 'Tidak ada transaksi pada rentang waktu yang dipilih' });
+                          return;
+                        }
+                        exportTransactionsCsv(state.transactions, state.wallets, state.categories, exportDateRange);
+                        setToast({
+                          message: `CSV (${exportFilteredTransactions.length} transaksi • ${exportDateRange.label}) diunduh`,
+                        });
                       }}
                       className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold transition-colors"
                     >
@@ -2161,8 +2251,14 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        exportTransactionsXlsx(state.transactions, state.wallets, state.categories);
-                        setToast({ message: 'File Excel (.xlsx) berhasil diunduh' });
+                        if (exportFilteredTransactions.length === 0) {
+                          setToast({ message: 'Tidak ada transaksi pada rentang waktu yang dipilih' });
+                          return;
+                        }
+                        exportTransactionsXlsx(state.transactions, state.wallets, state.categories, exportDateRange);
+                        setToast({
+                          message: `Excel (.xlsx) (${exportFilteredTransactions.length} transaksi • ${exportDateRange.label}) diunduh`,
+                        });
                       }}
                       className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold transition-colors"
                     >
@@ -2171,8 +2267,20 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        exportTransactionsPdf(state.transactions, state.wallets, state.categories, summary);
-                        setToast({ message: 'Laporan PDF DompetKu berhasil diunduh' });
+                        if (exportFilteredTransactions.length === 0) {
+                          setToast({ message: 'Tidak ada transaksi pada rentang waktu yang dipilih' });
+                          return;
+                        }
+                        exportTransactionsPdf(
+                          state.transactions,
+                          state.wallets,
+                          state.categories,
+                          summary,
+                          exportDateRange
+                        );
+                        setToast({
+                          message: `Laporan PDF (${exportFilteredTransactions.length} transaksi • ${exportDateRange.label}) diunduh`,
+                        });
                       }}
                       className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold transition-colors"
                     >

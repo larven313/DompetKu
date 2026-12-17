@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
@@ -33,6 +36,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +53,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +70,9 @@ import androidx.lifecycle.viewModelScope
 import com.sakulokal.app.BuildConfig
 import com.sakulokal.app.data.portability.DataPortabilityManager
 import com.sakulokal.app.data.portability.EncryptedArchiveManager
+import com.sakulokal.app.data.portability.ExportDateFilter
+import com.sakulokal.app.data.portability.ExportDateRangePreset
+import com.sakulokal.app.data.portability.PortabilityParsers
 import com.sakulokal.app.data.update.GitHubAppUpdater
 import com.sakulokal.app.data.update.ReleaseUpdateInfo
 import com.sakulokal.app.data.update.UpdateCheckResult
@@ -78,6 +89,7 @@ import com.sakulokal.app.domain.model.ImportedTransactionEntry
 import com.sakulokal.app.domain.model.RecurrenceFrequency
 import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.TransactionType
+import com.sakulokal.app.domain.model.TransactionWithDetails
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.repository.FinanceRepository
 import com.sakulokal.app.ui.components.CategoryManagementCard
@@ -113,7 +125,9 @@ data class SettingsUpdateUiState(
     val isPortabilityBusy: Boolean = false,
     val portabilityMessage: String? = null,
     val pendingImportEntries: List<ImportedTransactionEntry> = emptyList(),
-    val pendingImportFileName: String = ""
+    val pendingImportFileName: String = "",
+    val exportDateFilter: ExportDateFilter = ExportDateFilter(),
+    val exportMatchingCount: Int = 0
 )
 
 @HiltViewModel
@@ -127,6 +141,30 @@ class SettingsViewModel @Inject constructor(
         SettingsUpdateUiState(repositorySlug = updater.getConfiguredRepository())
     )
     val updateState: StateFlow<SettingsUpdateUiState> = _updateState.asStateFlow()
+
+    private var latestPostedTransactions: List<TransactionWithDetails> = emptyList()
+
+    init {
+        viewModelScope.launch {
+            repository.observePostedTransactions().collect { posted ->
+                latestPostedTransactions = posted
+                val filter = _updateState.value.exportDateFilter
+                val matched = PortabilityParsers.filterTransactionsForExport(posted, filter).size
+                _updateState.update { it.copy(exportMatchingCount = matched) }
+            }
+        }
+    }
+
+    fun updateExportDateFilter(filter: ExportDateFilter) {
+        val matched = PortabilityParsers.filterTransactionsForExport(latestPostedTransactions, filter).size
+        _updateState.update {
+            it.copy(
+                exportDateFilter = filter,
+                exportMatchingCount = matched,
+                portabilityMessage = null
+            )
+        }
+    }
 
     fun updateRepositorySlug(slug: String) {
         _updateState.update { it.copy(repositorySlug = slug) }
@@ -200,8 +238,13 @@ class SettingsViewModel @Inject constructor(
     fun exportCsvToUri(uri: Uri) {
         viewModelScope.launch {
             _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            val filter = _updateState.value.exportDateFilter
+            val label = PortabilityParsers.formatExportRangeLabel(filter)
             runCatching {
-                val posted = repository.observePostedTransactions().first()
+                val posted = PortabilityParsers.filterTransactionsForExport(
+                    repository.observePostedTransactions().first(),
+                    filter
+                )
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         DataPortabilityManager.exportCsv(out, posted)
@@ -210,7 +253,7 @@ class SettingsViewModel @Inject constructor(
                 posted.size
             }.onSuccess { count ->
                 _updateState.update {
-                    it.copy(isPortabilityBusy = false, portabilityMessage = "Berhasil export $count transaksi ke CSV.")
+                    it.copy(isPortabilityBusy = false, portabilityMessage = "Berhasil export $count transaksi ($label) ke CSV.")
                 }
             }.onFailure { err ->
                 _updateState.update {
@@ -244,8 +287,13 @@ class SettingsViewModel @Inject constructor(
     fun exportXlsxToUri(uri: Uri) {
         viewModelScope.launch {
             _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            val filter = _updateState.value.exportDateFilter
+            val label = PortabilityParsers.formatExportRangeLabel(filter)
             runCatching {
-                val posted = repository.observePostedTransactions().first()
+                val posted = PortabilityParsers.filterTransactionsForExport(
+                    repository.observePostedTransactions().first(),
+                    filter
+                )
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         DataPortabilityManager.exportXlsx(out, posted)
@@ -254,7 +302,7 @@ class SettingsViewModel @Inject constructor(
                 posted.size
             }.onSuccess { count ->
                 _updateState.update {
-                    it.copy(isPortabilityBusy = false, portabilityMessage = "Berhasil export $count transaksi ke Excel (.xlsx).")
+                    it.copy(isPortabilityBusy = false, portabilityMessage = "Berhasil export $count transaksi ($label) ke Excel (.xlsx).")
                 }
             }.onFailure { err ->
                 _updateState.update {
@@ -267,26 +315,28 @@ class SettingsViewModel @Inject constructor(
     fun exportPdfToUri(uri: Uri) {
         viewModelScope.launch {
             _updateState.update { it.copy(isPortabilityBusy = true, portabilityMessage = null) }
+            val filter = _updateState.value.exportDateFilter
+            val label = PortabilityParsers.formatExportRangeLabel(filter)
             runCatching {
-                val posted = repository.observePostedTransactions().first()
+                val allPosted = repository.observePostedTransactions().first()
+                val posted = PortabilityParsers.filterTransactionsForExport(allPosted, filter)
                 val wallets = repository.observeWallets().first()
-                val prefs = repository.observePreferences().first()
-                val (startMs, endMs) = IndonesianFormatters.currentCycleBounds(prefs.cycleStartDay)
+                val (startMs, endMs) = PortabilityParsers.resolveExportBounds(filter)
                 val summary = AccountingRules.calculateCashflowSummary(
                     transactions = posted.map { it.transaction },
                     wallets = wallets,
-                    cycleStartMillis = startMs,
-                    cycleEndMillis = endMs
+                    cycleStartMillis = startMs ?: 0L,
+                    cycleEndMillis = endMs ?: Long.MAX_VALUE
                 )
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
-                        DataPortabilityManager.exportPdf(out, posted, summary)
+                        DataPortabilityManager.exportPdf(out, posted, summary, periodLabel = label)
                     } ?: error("Gagal membuka lokasi simpan PDF")
                 }
                 posted.size
             }.onSuccess { count ->
                 _updateState.update {
-                    it.copy(isPortabilityBusy = false, portabilityMessage = "Laporan PDF ($count transaksi) berhasil disimpan.")
+                    it.copy(isPortabilityBusy = false, portabilityMessage = "Laporan PDF ($count transaksi • $label) berhasil disimpan.")
                 }
             }.onFailure { err ->
                 _updateState.update {
@@ -743,6 +793,7 @@ fun InsightAndSettingsScreen(
     onExportCsvTemplate: (Uri) -> Unit,
     onExportXlsx: (Uri) -> Unit,
     onExportPdf: (Uri) -> Unit,
+    onUpdateExportDateFilter: (ExportDateFilter) -> Unit = {},
     onPreviewImportFile: (Uri) -> Unit,
     onConfirmImport: () -> Unit,
     onDismissImport: () -> Unit,
@@ -964,27 +1015,56 @@ fun InsightAndSettingsScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Unduh Template CSV")
                     }
+                    ExportDateRangeSelector(
+                        filter = updateState.exportDateFilter,
+                        matchingCount = updateState.exportMatchingCount,
+                        onFilterChange = onUpdateExportDateFilter
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { exportCsvLauncher.launch("dompetku_transaksi.csv") },
-                            enabled = !updateState.isPortabilityBusy,
+                            onClick = {
+                                exportCsvLauncher.launch(
+                                    PortabilityParsers.suggestedExportFileName(
+                                        "dompetku_transaksi",
+                                        "csv",
+                                        updateState.exportDateFilter
+                                    )
+                                )
+                            },
+                            enabled = !updateState.isPortabilityBusy && updateState.exportMatchingCount > 0,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Export CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
-                            onClick = { exportXlsxLauncher.launch("dompetku_transaksi.xlsx") },
-                            enabled = !updateState.isPortabilityBusy,
+                            onClick = {
+                                exportXlsxLauncher.launch(
+                                    PortabilityParsers.suggestedExportFileName(
+                                        "dompetku_transaksi",
+                                        "xlsx",
+                                        updateState.exportDateFilter
+                                    )
+                                )
+                            },
+                            enabled = !updateState.isPortabilityBusy && updateState.exportMatchingCount > 0,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Export Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
-                            onClick = { exportPdfLauncher.launch("dompetku_laporan.pdf") },
-                            enabled = !updateState.isPortabilityBusy,
+                            onClick = {
+                                exportPdfLauncher.launch(
+                                    PortabilityParsers.suggestedExportFileName(
+                                        "dompetku_laporan",
+                                        "pdf",
+                                        updateState.exportDateFilter
+                                    )
+                                )
+                            },
+                            enabled = !updateState.isPortabilityBusy && updateState.exportMatchingCount > 0,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Export PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1123,3 +1203,158 @@ fun InsightAndSettingsScreen(
         )
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun ExportDateRangeSelector(
+    filter: ExportDateFilter,
+    matchingCount: Int,
+    onFilterChange: (ExportDateFilter) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var pickingStart by remember { mutableStateOf(false) }
+    var pickingEnd by remember { mutableStateOf(false) }
+
+    val (resolvedStart, resolvedEnd) = remember(filter) {
+        PortabilityParsers.resolveExportBounds(filter)
+    }
+    val effectiveStart = filter.customStartMillis ?: resolvedStart ?: System.currentTimeMillis()
+    val effectiveEnd = filter.customEndMillis ?: resolvedEnd ?: System.currentTimeMillis()
+    val activeLabel = remember(filter) { PortabilityParsers.formatExportRangeLabel(filter) }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Rentang Waktu Export",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "$matchingCount transaksi",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (matchingCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ExportDateRangePreset.entries.forEach { preset ->
+                FilterChip(
+                    selected = filter.preset == preset,
+                    onClick = {
+                        if (preset == ExportDateRangePreset.CUSTOM && filter.customStartMillis == null) {
+                            val now = System.currentTimeMillis()
+                            onFilterChange(
+                                filter.copy(
+                                    preset = preset,
+                                    customStartMillis = resolvedStart ?: now,
+                                    customEndMillis = resolvedEnd ?: now
+                                )
+                            )
+                        } else {
+                            onFilterChange(filter.copy(preset = preset))
+                        }
+                    },
+                    label = { Text(preset.label) }
+                )
+            }
+        }
+
+        if (filter.preset == ExportDateRangePreset.CUSTOM) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { pickingStart = true },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.DateRange, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = IndonesianFormatters.formatDate(effectiveStart),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = { pickingEnd = true },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.DateRange, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = IndonesianFormatters.formatDate(effectiveEnd),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = "Periode: $activeLabel",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    if (pickingStart) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = effectiveStart)
+        DatePickerDialog(
+            onDismissRequest = { pickingStart = false },
+            confirmButton = {
+                Button(onClick = {
+                    state.selectedDateMillis?.let { chosen ->
+                        onFilterChange(
+                            filter.copy(
+                                preset = ExportDateRangePreset.CUSTOM,
+                                customStartMillis = chosen,
+                                customEndMillis = filter.customEndMillis ?: effectiveEnd
+                            )
+                        )
+                    }
+                    pickingStart = false
+                }) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingStart = false }) { Text("Batal") }
+            }
+        ) { DatePicker(state = state) }
+    }
+
+    if (pickingEnd) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = effectiveEnd)
+        DatePickerDialog(
+            onDismissRequest = { pickingEnd = false },
+            confirmButton = {
+                Button(onClick = {
+                    state.selectedDateMillis?.let { chosen ->
+                        onFilterChange(
+                            filter.copy(
+                                preset = ExportDateRangePreset.CUSTOM,
+                                customStartMillis = filter.customStartMillis ?: effectiveStart,
+                                customEndMillis = chosen
+                            )
+                        )
+                    }
+                    pickingEnd = false
+                }) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingEnd = false }) { Text("Batal") }
+            }
+        ) { DatePicker(state = state) }
+    }
+}
+

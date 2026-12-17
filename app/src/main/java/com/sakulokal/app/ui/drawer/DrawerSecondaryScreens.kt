@@ -81,11 +81,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import com.sakulokal.app.data.portability.ExportDateFilter
+import com.sakulokal.app.data.portability.PortabilityParsers
 import com.sakulokal.app.data.update.ReleaseUpdateInfo
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
 import com.sakulokal.app.domain.formatter.NominalColorFormatter
 import com.sakulokal.app.domain.formatter.NominalPolarity
 import com.sakulokal.app.domain.model.Category
+import com.sakulokal.app.ui.plans.ExportDateRangeSelector
 import com.sakulokal.app.domain.model.CustomIntervalUnit
 import com.sakulokal.app.domain.model.DebtDirection
 import com.sakulokal.app.domain.model.DebtItem
@@ -1413,6 +1416,7 @@ fun DrawerImportExportScreen(
     onExportCsvTemplate: (Uri) -> Unit,
     onExportXlsx: (Uri) -> Unit,
     onExportPdf: (Uri) -> Unit,
+    onUpdateExportDateFilter: (ExportDateFilter) -> Unit = {},
     onPreviewImportFile: (Uri) -> Unit,
     onConfirmImport: () -> Unit,
     onDismissImport: () -> Unit,
@@ -1552,23 +1556,53 @@ fun DrawerImportExportScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Unduh Template CSV")
                     }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    ExportDateRangeSelector(
+                        filter = updateState.exportDateFilter,
+                        matchingCount = updateState.exportMatchingCount,
+                        onFilterChange = onUpdateExportDateFilter
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { exportCsvLauncher.launch("dompetku_transaksi.csv") },
-                            enabled = !updateState.isPortabilityBusy,
+                            onClick = {
+                                exportCsvLauncher.launch(
+                                    PortabilityParsers.suggestedExportFileName(
+                                        "dompetku_transaksi",
+                                        "csv",
+                                        updateState.exportDateFilter
+                                    )
+                                )
+                            },
+                            enabled = !updateState.isPortabilityBusy && updateState.exportMatchingCount > 0,
                             modifier = Modifier.weight(1f)
                         ) { Text("Export CSV", maxLines = 1) }
                         OutlinedButton(
-                            onClick = { exportXlsxLauncher.launch("dompetku_transaksi.xlsx") },
-                            enabled = !updateState.isPortabilityBusy,
+                            onClick = {
+                                exportXlsxLauncher.launch(
+                                    PortabilityParsers.suggestedExportFileName(
+                                        "dompetku_transaksi",
+                                        "xlsx",
+                                        updateState.exportDateFilter
+                                    )
+                                )
+                            },
+                            enabled = !updateState.isPortabilityBusy && updateState.exportMatchingCount > 0,
                             modifier = Modifier.weight(1f)
                         ) { Text("Excel", maxLines = 1) }
                         OutlinedButton(
-                            onClick = { exportPdfLauncher.launch("dompetku_laporan.pdf") },
-                            enabled = !updateState.isPortabilityBusy,
+                            onClick = {
+                                exportPdfLauncher.launch(
+                                    PortabilityParsers.suggestedExportFileName(
+                                        "dompetku_laporan",
+                                        "pdf",
+                                        updateState.exportDateFilter
+                                    )
+                                )
+                            },
+                            enabled = !updateState.isPortabilityBusy && updateState.exportMatchingCount > 0,
                             modifier = Modifier.weight(1f)
                         ) { Text("Laporan PDF", maxLines = 1) }
                     }

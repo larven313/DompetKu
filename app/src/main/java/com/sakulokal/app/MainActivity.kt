@@ -601,6 +601,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         onExportCsvTemplate = settingsViewModel::exportCsvTemplateToUri,
                         onExportXlsx = settingsViewModel::exportXlsxToUri,
                         onExportPdf = settingsViewModel::exportPdfToUri,
+                        onUpdateExportDateFilter = settingsViewModel::updateExportDateFilter,
                         onPreviewImportFile = settingsViewModel::previewImportFromUri,
                         onConfirmImport = settingsViewModel::confirmPendingImport,
                         onDismissImport = settingsViewModel::dismissPendingImport

@@ -2,6 +2,8 @@ package com.sakulokal.app.domain
 
 import androidx.compose.ui.text.AnnotatedString
 import com.google.common.truth.Truth.assertThat
+import com.sakulokal.app.data.portability.ExportDateFilter
+import com.sakulokal.app.data.portability.ExportDateRangePreset
 import com.sakulokal.app.data.portability.PortabilityParsers
 import com.sakulokal.app.domain.calculator.AnalyticsPeriod
 import com.sakulokal.app.domain.calculator.ExpenseAnalyticsCalculator
@@ -15,6 +17,8 @@ import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.model.WalletType
 import com.sakulokal.app.ui.theme.RupiahVisualTransformation
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
 
 class ExpenseAnalyticsAndPortabilityTest {
 
@@ -162,5 +166,63 @@ class ExpenseAnalyticsAndPortabilityTest {
         assertThat(summary.categorySlices.first().amountIdr).isEqualTo(350_000L)
         assertThat(summary.categorySlices[1].name).isEqualTo("Makanan")
         assertThat(summary.categorySlices[1].amountIdr).isEqualTo(100_000L)
+    }
+
+    @Test
+    fun exportDateRangeFilteringMatchesAllPresetsAndCustom() {
+        val zone = ZoneId.of("Asia/Jakarta")
+        val refDate = LocalDate.of(2026, 12, 16) // Rabu
+        val wallet = Wallet(1L, "Cash", WalletType.CASH, 500_000L, 500_000L)
+        fun txAt(id: Long, date: LocalDate): TransactionWithDetails = TransactionWithDetails(
+            transaction = Transaction(
+                id = id,
+                type = TransactionType.EXPENSE,
+                amountIdr = 10_000L,
+                sourceWalletId = 1L,
+                occurredAt = date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+            ),
+            sourceWallet = wallet,
+            destinationWallet = null,
+            category = null,
+            subCategory = null
+        )
+
+        val list = listOf(
+            txAt(1L, LocalDate.of(2026, 12, 16)), // Hari ini (Rabu)
+            txAt(2L, LocalDate.of(2026, 12, 14)), // Senin minggu ini
+            txAt(3L, LocalDate.of(2026, 12, 2)),  // Bulan ini, minggu lalu
+            txAt(4L, LocalDate.of(2026, 11, 20))  // Bulan lalu
+        )
+
+        assertThat(
+            PortabilityParsers.filterTransactionsForExport(list, ExportDateFilter(ExportDateRangePreset.TODAY), refDate, zone)
+                .map { it.transaction.id }
+        ).containsExactly(1L)
+
+        assertThat(
+            PortabilityParsers.filterTransactionsForExport(list, ExportDateFilter(ExportDateRangePreset.THIS_WEEK), refDate, zone)
+                .map { it.transaction.id }
+        ).containsExactly(1L, 2L)
+
+        assertThat(
+            PortabilityParsers.filterTransactionsForExport(list, ExportDateFilter(ExportDateRangePreset.THIS_MONTH), refDate, zone)
+                .map { it.transaction.id }
+        ).containsExactly(1L, 2L, 3L)
+
+        assertThat(
+            PortabilityParsers.filterTransactionsForExport(list, ExportDateFilter(ExportDateRangePreset.ALL_TIME), refDate, zone)
+                .map { it.transaction.id }
+        ).containsExactly(1L, 2L, 3L, 4L)
+
+        val customStart = LocalDate.of(2026, 11, 15).atStartOfDay(zone).toInstant().toEpochMilli()
+        val customEnd = LocalDate.of(2026, 12, 5).atStartOfDay(zone).toInstant().toEpochMilli()
+        assertThat(
+            PortabilityParsers.filterTransactionsForExport(
+                list,
+                ExportDateFilter(ExportDateRangePreset.CUSTOM, customStart, customEnd),
+                refDate,
+                zone
+            ).map { it.transaction.id }
+        ).containsExactly(3L, 4L)
     }
 }

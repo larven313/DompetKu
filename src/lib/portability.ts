@@ -72,43 +72,175 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+export type ExportDatePreset = 'TODAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'ALL_TIME' | 'CUSTOM';
+
+export interface ExportDateRange {
+  preset: ExportDatePreset;
+  label: string;
+  fileSuffix: string;
+  startMillis: number | null;
+  endMillis: number | null;
+}
+
+const MONTHS_SHORT_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function parseLocalDateBounds(dateStr: string): { start: number; end: number } | null {
+  const match = dateStr.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]) - 1;
+  const d = Number(match[3]);
+  return {
+    start: new Date(y, m, d, 0, 0, 0, 0).getTime(),
+    end: new Date(y, m, d, 23, 59, 59, 999).getTime(),
+  };
+}
+
+export function resolveExportDateRange(
+  preset: ExportDatePreset,
+  customStartDate?: string,
+  customEndDate?: string,
+  nowMs: number = Date.now()
+): ExportDateRange {
+  const now = new Date(nowMs);
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const d = now.getDate();
+
+  if (preset === 'TODAY') {
+    const start = new Date(y, m, d, 0, 0, 0, 0).getTime();
+    const end = new Date(y, m, d, 23, 59, 59, 999).getTime();
+    return {
+      preset,
+      label: `Hari Ini (${formatDateId(start)})`,
+      fileSuffix: `hari_ini_${toDateInputValue(start)}`,
+      startMillis: start,
+      endMillis: end,
+    };
+  }
+
+  if (preset === 'THIS_WEEK') {
+    const daysSinceMonday = (now.getDay() + 6) % 7;
+    const monday = new Date(y, m, d - daysSinceMonday, 0, 0, 0, 0);
+    const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6, 23, 59, 59, 999);
+    const start = monday.getTime();
+    const end = sunday.getTime();
+    return {
+      preset,
+      label: `Minggu Ini (${formatDateId(start)} – ${formatDateId(end)})`,
+      fileSuffix: `minggu_ini_${toDateInputValue(start)}`,
+      startMillis: start,
+      endMillis: end,
+    };
+  }
+
+  if (preset === 'THIS_MONTH') {
+    const start = new Date(y, m, 1, 0, 0, 0, 0).getTime();
+    const end = new Date(y, m + 1, 0, 23, 59, 59, 999).getTime();
+    return {
+      preset,
+      label: `Bulan Ini (${MONTHS_SHORT_ID[m]} ${y})`,
+      fileSuffix: `bulan_ini_${y}_${String(m + 1).padStart(2, '0')}`,
+      startMillis: start,
+      endMillis: end,
+    };
+  }
+
+  if (preset === 'CUSTOM') {
+    const todayFallback = {
+      start: new Date(y, m, d, 0, 0, 0, 0).getTime(),
+      end: new Date(y, m, d, 23, 59, 59, 999).getTime(),
+    };
+    const parsedStart = customStartDate ? parseLocalDateBounds(customStartDate) : null;
+    const parsedEnd = customEndDate ? parseLocalDateBounds(customEndDate) : null;
+    const sBounds = parsedStart ?? parsedEnd ?? todayFallback;
+    const eBounds = parsedEnd ?? parsedStart ?? todayFallback;
+    const start = Math.min(sBounds.start, eBounds.start);
+    const end = Math.max(sBounds.end, eBounds.end);
+    return {
+      preset,
+      label: `Custom (${formatDateId(start)} – ${formatDateId(end)})`,
+      fileSuffix: `${toDateInputValue(start)}_sd_${toDateInputValue(end)}`,
+      startMillis: start,
+      endMillis: end,
+    };
+  }
+
+  return {
+    preset: 'ALL_TIME',
+    label: 'Sepanjang Masa',
+    fileSuffix: 'sepanjang_masa',
+    startMillis: null,
+    endMillis: null,
+  };
+}
+
+export function filterTransactionsForExport(
+  transactions: Transaction[],
+  range?: ExportDateRange
+): Transaction[] {
+  return transactions.filter((t) => {
+    if (t.deletedAt || t.isDraft) return false;
+    if (range?.startMillis != null && t.occurredAt < range.startMillis) return false;
+    if (range?.endMillis != null && t.occurredAt > range.endMillis) return false;
+    return true;
+  });
+}
+
+export function calculateExportRangeSummary(
+  transactions: Transaction[],
+  netWorth: number,
+  range?: ExportDateRange
+): { netWorth: number; totalIncome: number; totalExpense: number } {
+  const filtered = filterTransactionsForExport(transactions, range);
+  let totalIncome = 0;
+  let totalExpense = 0;
+  for (const tx of filtered) {
+    if (tx.type === 'INCOME') totalIncome += tx.amountIdr;
+    if (tx.type === 'EXPENSE') totalExpense += tx.amountIdr;
+    if (tx.type === 'DEBT_REPAY' || tx.type === 'TRANSFER') totalExpense += tx.interestOrFeeIdr;
+  }
+  return { netWorth, totalIncome, totalExpense };
+}
+
 function buildExportRows(
   transactions: Transaction[],
   wallets: Wallet[],
-  categories: Category[]
+  categories: Category[],
+  range?: ExportDateRange
 ): Array<Array<string | number>> {
   const walletMap = new Map(wallets.map((w) => [w.id, w.name]));
   const catMap = new Map(categories.map((c) => [c.id, c.name]));
 
-  return transactions
-    .filter((t) => !t.deletedAt && !t.isDraft)
-    .map((tx) => [
-      toDateInputValue(tx.occurredAt),
-      typeToIndonesian(tx.type),
-      tx.amountIdr,
-      tx.interestOrFeeIdr,
-      walletMap.get(tx.sourceWalletId) ?? 'Dompet',
-      tx.destinationWalletId ? walletMap.get(tx.destinationWalletId) ?? '' : '',
-      tx.categoryId ? catMap.get(tx.categoryId) ?? '' : '',
-      tx.subCategoryId ? catMap.get(tx.subCategoryId) ?? '' : '',
-      tx.merchantName,
-      tx.note,
-      tx.receiptCode ?? '',
-    ]);
+  return filterTransactionsForExport(transactions, range).map((tx) => [
+    toDateInputValue(tx.occurredAt),
+    typeToIndonesian(tx.type),
+    tx.amountIdr,
+    tx.interestOrFeeIdr,
+    walletMap.get(tx.sourceWalletId) ?? 'Dompet',
+    tx.destinationWalletId ? walletMap.get(tx.destinationWalletId) ?? '' : '',
+    tx.categoryId ? catMap.get(tx.categoryId) ?? '' : '',
+    tx.subCategoryId ? catMap.get(tx.subCategoryId) ?? '' : '',
+    tx.merchantName,
+    tx.note,
+    tx.receiptCode ?? '',
+  ]);
 }
 
 export function exportTransactionsCsv(
   transactions: Transaction[],
   wallets: Wallet[],
-  categories: Category[]
+  categories: Category[],
+  range?: ExportDateRange
 ) {
-  const rows = buildExportRows(transactions, wallets, categories);
+  const resolvedRange = range ?? resolveExportDateRange('ALL_TIME');
+  const rows = buildExportRows(transactions, wallets, categories, resolvedRange);
   const lines = [
     HEADERS.map(escapeCsvCell).join(','),
     ...rows.map((r) => r.map((c) => escapeCsvCell(String(c))).join(',')),
   ];
   const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  downloadBlob(blob, 'dompetku_transaksi.csv');
+  downloadBlob(blob, `dompetku_transaksi_${resolvedRange.fileSuffix}.csv`);
 }
 
 export function exportTemplateCsv() {
@@ -128,54 +260,61 @@ export function exportTemplateCsv() {
 export function exportTransactionsXlsx(
   transactions: Transaction[],
   wallets: Wallet[],
-  categories: Category[]
+  categories: Category[],
+  range?: ExportDateRange
 ) {
-  const rows = buildExportRows(transactions, wallets, categories);
+  const resolvedRange = range ?? resolveExportDateRange('ALL_TIME');
+  const rows = buildExportRows(transactions, wallets, categories, resolvedRange);
   const worksheet = XLSX.utils.aoa_to_sheet([HEADERS, ...rows]);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Transaksi DompetKu');
-  XLSX.writeFile(workbook, 'dompetku_transaksi.xlsx');
+  XLSX.writeFile(workbook, `dompetku_transaksi_${resolvedRange.fileSuffix}.xlsx`);
 }
 
 export function exportTransactionsPdf(
   transactions: Transaction[],
   wallets: Wallet[],
   categories: Category[],
-  summary: { netWorth: number; totalIncome: number; totalExpense: number }
+  summary: { netWorth: number; totalIncome: number; totalExpense: number },
+  range?: ExportDateRange
 ) {
+  const resolvedRange = range ?? resolveExportDateRange('ALL_TIME');
+  const rangeSummary = range
+    ? calculateExportRangeSummary(transactions, summary.netWorth, resolvedRange)
+    : summary;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 36;
 
   doc.setFillColor(6, 78, 59);
-  doc.rect(0, 0, pageWidth, 80, 'F');
+  doc.rect(0, 0, pageWidth, 84, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(18);
-  doc.text('Laporan Keuangan DompetKu', margin, 36);
+  doc.text('Laporan Keuangan DompetKu', margin, 34);
   doc.setFontSize(10);
   doc.setTextColor(167, 243, 208);
-  doc.text(`Dicetak offline pada ${formatDateId(Date.now())}`, margin, 56);
+  doc.text(`Periode: ${resolvedRange.label}  •  Dicetak offline ${formatDateId(Date.now())}`, margin, 56);
 
-  let y = 106;
+  let y = 108;
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(12);
-  doc.text('Ringkasan Siklus', margin, y);
+  doc.text(`Ringkasan Periode (${resolvedRange.label})`, margin, y);
   y += 18;
   doc.setFontSize(10);
-  doc.text(`Kekayaan Bersih : ${formatRupiah(summary.netWorth)}`, margin, y);
+  doc.text(`Kekayaan Bersih saat ini : ${formatRupiah(rangeSummary.netWorth)}`, margin, y);
   y += 14;
   doc.setTextColor(22, 163, 74);
-  doc.text(`Pemasukan Siklus: ${formatRupiah(summary.totalIncome, true)}`, margin, y);
+  doc.text(`Total Pemasukan Periode  : ${formatRupiah(rangeSummary.totalIncome, true)}`, margin, y);
   y += 14;
   doc.setTextColor(220, 38, 38);
-  doc.text(`Pengeluaran Siklus: ${formatRupiah(-summary.totalExpense)}`, margin, y);
+  doc.text(`Total Pengeluaran Periode: ${formatRupiah(-rangeSummary.totalExpense)}`, margin, y);
   y += 14;
   doc.setDrawColor(203, 213, 225);
   doc.line(margin, y, pageWidth - margin, y);
   y += 18;
 
-  const posted = transactions.filter((t) => !t.deletedAt && !t.isDraft);
+  const posted = filterTransactionsForExport(transactions, resolvedRange);
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(12);
   doc.text(`Daftar Transaksi (${posted.length})`, margin, y);
@@ -214,7 +353,7 @@ export function exportTransactionsPdf(
     y += 13;
   }
 
-  doc.save('dompetku_laporan.pdf');
+  doc.save(`dompetku_laporan_${resolvedRange.fileSuffix}.pdf`);
 }
 
 // --- Backup & Restore Terenkripsi AES-256-GCM (.dkbackup) via Web Crypto API ---

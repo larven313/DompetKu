@@ -26,16 +26,32 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
+import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.coroutines.resume
+
+enum class ExportDateRangePreset(val label: String, val fileSuffix: String) {
+    TODAY("Hari Ini", "hari_ini"),
+    THIS_WEEK("Minggu Ini", "minggu_ini"),
+    THIS_MONTH("Bulan Ini", "bulan_ini"),
+    ALL_TIME("Sepanjang Masa", "sepanjang_masa"),
+    CUSTOM("Custom", "custom")
+}
+
+data class ExportDateFilter(
+    val preset: ExportDateRangePreset = ExportDateRangePreset.ALL_TIME,
+    val customStartMillis: Long? = null,
+    val customEndMillis: Long? = null
+)
 
 /**
  * Parser murni Kotlin/JVM untuk CSV, Excel tabel, dan teks baris PDF sehingga mudah diuji unit test.
@@ -72,6 +88,108 @@ object PortabilityParsers {
         DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("d MMM yyyy").toFormatter(Locale.ENGLISH),
         DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd MMM yyyy").toFormatter(Locale.ENGLISH)
     )
+
+    private val idMonthYearFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale("id", "ID"))
+
+    fun resolveExportBounds(
+        filter: ExportDateFilter,
+        referenceDate: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Pair<Long?, Long?> {
+        return when (filter.preset) {
+            ExportDateRangePreset.TODAY -> {
+                val start = referenceDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val end = referenceDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+                start to end
+            }
+            ExportDateRangePreset.THIS_WEEK -> {
+                val monday = referenceDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                val start = monday.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val end = monday.plusDays(7).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+                start to end
+            }
+            ExportDateRangePreset.THIS_MONTH -> {
+                val monthStart = referenceDate.withDayOfMonth(1)
+                val start = monthStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                val end = monthStart.plusMonths(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+                start to end
+            }
+            ExportDateRangePreset.ALL_TIME -> null to null
+            ExportDateRangePreset.CUSTOM -> {
+                val rawStart = filter.customStartMillis ?: filter.customEndMillis
+                val rawEnd = filter.customEndMillis ?: filter.customStartMillis
+                if (rawStart == null || rawEnd == null) {
+                    val start = referenceDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                    val end = referenceDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+                    start to end
+                } else {
+                    val startDate = Instant.ofEpochMilli(minOf(rawStart, rawEnd)).atZone(zoneId).toLocalDate()
+                    val endDate = Instant.ofEpochMilli(maxOf(rawStart, rawEnd)).atZone(zoneId).toLocalDate()
+                    val start = startDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+                    val end = endDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+                    start to end
+                }
+            }
+        }
+    }
+
+    fun filterTransactionsForExport(
+        transactions: List<TransactionWithDetails>,
+        filter: ExportDateFilter,
+        referenceDate: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<TransactionWithDetails> {
+        val (startMillis, endMillis) = resolveExportBounds(filter, referenceDate, zoneId)
+        return transactions.filter { item ->
+            val tx = item.transaction
+            if (tx.deletedAt != null || tx.isDraft) return@filter false
+            val matchesStart = startMillis == null || tx.occurredAt >= startMillis
+            val matchesEnd = endMillis == null || tx.occurredAt <= endMillis
+            matchesStart && matchesEnd
+        }
+    }
+
+    fun formatExportRangeLabel(
+        filter: ExportDateFilter,
+        referenceDate: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val (startMillis, endMillis) = resolveExportBounds(filter, referenceDate, zoneId)
+        return when (filter.preset) {
+            ExportDateRangePreset.TODAY -> "Hari Ini (${IndonesianFormatters.formatDate(startMillis!!, zoneId)})"
+            ExportDateRangePreset.THIS_WEEK ->
+                "Minggu Ini (${IndonesianFormatters.formatDate(startMillis!!, zoneId)} – ${IndonesianFormatters.formatDate(endMillis!!, zoneId)})"
+            ExportDateRangePreset.THIS_MONTH -> "Bulan Ini (${referenceDate.format(idMonthYearFormatter)})"
+            ExportDateRangePreset.ALL_TIME -> "Sepanjang Masa"
+            ExportDateRangePreset.CUSTOM ->
+                "Custom (${IndonesianFormatters.formatDate(startMillis!!, zoneId)} – ${IndonesianFormatters.formatDate(endMillis!!, zoneId)})"
+        }
+    }
+
+    fun suggestedExportFileName(
+        prefix: String,
+        extension: String,
+        filter: ExportDateFilter,
+        referenceDate: LocalDate = LocalDate.now(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val (startMillis, endMillis) = resolveExportBounds(filter, referenceDate, zoneId)
+        val suffix = when (filter.preset) {
+            ExportDateRangePreset.TODAY -> "hari_ini_${referenceDate.format(isoDateFormatter)}"
+            ExportDateRangePreset.THIS_WEEK -> {
+                val startStr = Instant.ofEpochMilli(startMillis!!).atZone(zoneId).toLocalDate().format(isoDateFormatter)
+                "minggu_ini_$startStr"
+            }
+            ExportDateRangePreset.THIS_MONTH -> "bulan_ini_${referenceDate.year}_${referenceDate.monthValue.toString().padStart(2, '0')}"
+            ExportDateRangePreset.ALL_TIME -> "sepanjang_masa"
+            ExportDateRangePreset.CUSTOM -> {
+                val s = Instant.ofEpochMilli(startMillis!!).atZone(zoneId).toLocalDate().format(isoDateFormatter)
+                val e = Instant.ofEpochMilli(endMillis!!).atZone(zoneId).toLocalDate().format(isoDateFormatter)
+                "${s}_sd_$e"
+            }
+        }
+        return "${prefix}_$suffix.$extension"
+    }
 
     fun buildCsvString(transactions: List<TransactionWithDetails>): String {
         val sb = StringBuilder()
@@ -539,7 +657,8 @@ object DataPortabilityManager {
     fun exportPdf(
         outputStream: OutputStream,
         transactions: List<TransactionWithDetails>,
-        summary: CashflowSummary
+        summary: CashflowSummary,
+        periodLabel: String = "Siklus Saat Ini"
     ) {
         val doc = PdfDocument()
         val pageWidth = 595
@@ -592,20 +711,20 @@ object DataPortabilityManager {
         canvas.drawRect(0f, 0f, pageWidth.toFloat(), 82f, headerBgPaint)
         canvas.drawText("Laporan Keuangan DompetKu", margin, 36f, headerTitlePaint)
         canvas.drawText(
-            "Dibuat secara offline pada ${IndonesianFormatters.formatDate(System.currentTimeMillis())}",
+            "Periode: $periodLabel  •  Offline ${IndonesianFormatters.formatDate(System.currentTimeMillis())}",
             margin,
             56f,
             headerSubPaint
         )
 
         var y = 106f
-        canvas.drawText("Ringkasan Siklus", margin, y, sectionTitlePaint)
+        canvas.drawText("Ringkasan Periode ($periodLabel)", margin, y, sectionTitlePaint)
         y += 18f
-        canvas.drawText("Kekayaan Bersih : ${IndonesianFormatters.formatRupiah(summary.netWorthIdr)}", margin, y, bodyPaint)
+        canvas.drawText("Kekayaan Bersih saat ini : ${IndonesianFormatters.formatRupiah(summary.netWorthIdr)}", margin, y, bodyPaint)
         y += 14f
-        canvas.drawText("Pemasukan Siklus: ${IndonesianFormatters.formatRupiah(summary.totalIncomeIdr, showPlusSign = true)}", margin, y, incomePaint)
+        canvas.drawText("Total Pemasukan Periode  : ${IndonesianFormatters.formatRupiah(summary.totalIncomeIdr, showPlusSign = true)}", margin, y, incomePaint)
         y += 14f
-        canvas.drawText("Pengeluaran Siklus: ${IndonesianFormatters.formatRupiah(-summary.totalExpenseIdr)}", margin, y, expensePaint)
+        canvas.drawText("Total Pengeluaran Periode: ${IndonesianFormatters.formatRupiah(-summary.totalExpenseIdr)}", margin, y, expensePaint)
         y += 14f
         canvas.drawLine(margin, y, pageWidth - margin, y, linePaint)
         y += 18f
