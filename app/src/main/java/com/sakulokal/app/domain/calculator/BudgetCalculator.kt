@@ -174,7 +174,7 @@ object BudgetCalculator {
                     if (tx.id == activeSalaryTx.id) return@filter false
                     val txDay = startOfDayMillis(tx.occurredAt)
                     val salaryDay = startOfDayMillis(activeSalaryTx.occurredAt)
-                    txDay > salaryDay || (txDay == salaryDay && tx.id > activeSalaryTx.id)
+                    txDay > salaryDay || (txDay == salaryDay && (!isSalaryTransaction(tx, categories, salaryCatId) || tx.id > activeSalaryTx.id))
                 }
                 else -> true
             }
@@ -183,17 +183,24 @@ object BudgetCalculator {
         val walletsById = wallets.associateBy { it.id }
         val categoriesById = categories.associateBy { it.id }
 
-        fun matchesCategory(targetCatId: Long?, txCatId: Long?, txSubId: Long?): Boolean {
-            if (targetCatId == null) return false
-            val target = categoriesById[targetCatId]
-            if (target?.parentId != null) {
-                return txSubId == targetCatId || txCatId == targetCatId
+        fun matchesCategory(alloc: BudgetAllocation, txCatId: Long?, txSubId: Long?): Boolean {
+            val targetCatId = alloc.categoryId
+            val target = targetCatId?.let { categoriesById[it] }
+            if (target != null) {
+                if (target.parentId != null) {
+                    return txSubId == targetCatId || txCatId == targetCatId
+                }
+                if (txCatId == targetCatId || txSubId == targetCatId) return true
+                if (txSubId != null) {
+                    return categoriesById[txSubId]?.parentId == targetCatId
+                }
+                return false
             }
-            if (txCatId == targetCatId || txSubId == targetCatId) return true
-            if (txSubId != null) {
-                return categoriesById[txSubId]?.parentId == targetCatId
-            }
-            return false
+            val txCatName = txCatId?.let { categoriesById[it]?.name }?.lowercase().orEmpty()
+            val txSubName = txSubId?.let { categoriesById[it]?.name }?.lowercase().orEmpty()
+            if (txCatName.isEmpty() && txSubName.isEmpty()) return false
+            val firstWord = alloc.name.lowercase().split(' ', '&', '/').firstOrNull().orEmpty()
+            return firstWord.length >= 4 && (txCatName.contains(firstWord) || txSubName.contains(firstWord))
         }
 
         var totalExpenseUsed = 0L
@@ -208,11 +215,11 @@ object BudgetCalculator {
                     if (tx.type != TransactionType.EXPENSE) continue
                     if (tx.splits.isNotEmpty()) {
                         for (sp in tx.splits) {
-                            if (matchesCategory(alloc.categoryId, sp.categoryId, sp.subCategoryId)) {
+                            if (matchesCategory(alloc, sp.categoryId, sp.subCategoryId)) {
                                 usedIdr += sp.amountIdr
                             }
                         }
-                    } else if (matchesCategory(alloc.categoryId, tx.categoryId, tx.subCategoryId)) {
+                    } else if (matchesCategory(alloc, tx.categoryId, tx.subCategoryId)) {
                         usedIdr += tx.amountIdr
                     }
                 }
@@ -241,11 +248,11 @@ object BudgetCalculator {
                     } else if (tx.type == TransactionType.EXPENSE && alloc.categoryId != null) {
                         if (tx.splits.isNotEmpty()) {
                             for (sp in tx.splits) {
-                                if (matchesCategory(alloc.categoryId, sp.categoryId, sp.subCategoryId)) {
+                                if (matchesCategory(alloc, sp.categoryId, sp.subCategoryId)) {
                                     usedIdr += sp.amountIdr
                                 }
                             }
-                        } else if (matchesCategory(alloc.categoryId, tx.categoryId, tx.subCategoryId)) {
+                        } else if (matchesCategory(alloc, tx.categoryId, tx.subCategoryId)) {
                             usedIdr += tx.amountIdr
                         }
                     }

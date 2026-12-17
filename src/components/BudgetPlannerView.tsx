@@ -171,6 +171,7 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
   onRecordTransferToTarget,
 }) => {
   const [editingAllocation, setEditingAllocation] = useState<BudgetAllocation | null>(null);
+  const [prefillCategoryId, setPrefillCategoryId] = useState<number | undefined>(undefined);
   const [showAddAllocation, setShowAddAllocation] = useState(false);
   const [showBasisSettings, setShowBasisSettings] = useState(false);
 
@@ -342,6 +343,7 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
             type="button"
             onClick={() => {
               setEditingAllocation(null);
+              setPrefillCategoryId(undefined);
               setShowAddAllocation(true);
             }}
             className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors"
@@ -350,6 +352,74 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
             <span>Tambah Pos</span>
           </button>
         </div>
+
+        {(budgetSummary.salaryBasisIdr === 0 ||
+          (budgetSummary.periodExpenseCount === 0 && budgetSummary.totalAllPostedExpenseCount > 0) ||
+          budgetSummary.unbudgetedCategories.length > 0) && (
+          <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 space-y-2.5">
+            {budgetSummary.salaryBasisIdr === 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p className="text-slate-700">
+                  <span className="font-semibold text-slate-900">Pagu masih Rp0:</span>{' '}
+                  Belum ada pemasukan <span className="font-semibold">Gaji</span> pada periode ini dan estimasi basis gaji belum diisi.
+                </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onRecordSalary(salaryCategoryId)}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-800"
+                  >
+                    Catat Gaji
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowBasisSettings(true)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 font-semibold hover:bg-slate-100"
+                  >
+                    Isi Basis
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {budgetSummary.periodExpenseCount === 0 && budgetSummary.totalAllPostedExpenseCount > 0 && (
+              <p className="text-xs text-slate-700">
+                <span className="font-semibold text-slate-900">Belum ada pengeluaran di periode aktif:</span>{' '}
+                Terdapat {budgetSummary.totalAllPostedExpenseCount} pengeluaran tercatat pada tanggal sebelum{' '}
+                {budgetSummary.periodStartAt ? formatDateId(budgetSummary.periodStartAt) : 'reset periode terakhir'}, sehingga otomatis tidak masuk ke anggaran berjalan.
+              </p>
+            )}
+
+            {budgetSummary.unbudgetedCategories.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs text-slate-700">
+                  <span className="font-semibold text-slate-900">
+                    Pengeluaran di luar pos ({mask(budgetSummary.unbudgetedExpenseIdr)}):
+                  </span>{' '}
+                  Kategori berikut sudah punya transaksi, tetapi belum tertaut ke Pos Anggaran:
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {budgetSummary.unbudgetedCategories.slice(0, 6).map((cat) => (
+                    <button
+                      key={cat.categoryId}
+                      type="button"
+                      onClick={() => {
+                        setEditingAllocation(null);
+                        setPrefillCategoryId(cat.categoryId);
+                        setShowAddAllocation(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-emerald-400 text-[11px] font-semibold text-slate-800"
+                    >
+                      <span>{cat.categoryName}</span>
+                      <span className="font-mono-num text-[#DC2626]">{mask(cat.totalIdr)}</span>
+                      <span className="text-emerald-700">+ Pos</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {budgetSummary.items.length === 0 ? (
           <div className="py-8 text-center space-y-2">
@@ -528,6 +598,7 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
       {showAddAllocation && (
         <BudgetAllocationModal
           initialAllocation={editingAllocation}
+          prefillCategoryId={prefillCategoryId}
           categories={categories}
           wallets={wallets}
           salaryBasisIdr={budgetSummary.salaryBasisIdr}
@@ -535,8 +606,12 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
           onClose={() => {
             setShowAddAllocation(false);
             setEditingAllocation(null);
+            setPrefillCategoryId(undefined);
           }}
-          onSave={(alloc) => handleSaveAllocation(alloc, editingAllocation?.id)}
+          onSave={(alloc) => {
+            handleSaveAllocation(alloc, editingAllocation?.id);
+            setPrefillCategoryId(undefined);
+          }}
         />
       )}
 
@@ -557,6 +632,7 @@ export const BudgetPlannerView: React.FC<BudgetPlannerViewProps> = ({
 
 const BudgetAllocationModal: React.FC<{
   initialAllocation: BudgetAllocation | null;
+  prefillCategoryId?: number;
   categories: Category[];
   wallets: Wallet[];
   salaryBasisIdr: number;
@@ -565,6 +641,7 @@ const BudgetAllocationModal: React.FC<{
   onSave: (alloc: Omit<BudgetAllocation, 'id'>) => void;
 }> = ({
   initialAllocation,
+  prefillCategoryId,
   categories,
   wallets,
   salaryBasisIdr,
@@ -581,25 +658,33 @@ const BudgetAllocationModal: React.FC<{
     [expenseCategories]
   );
 
+  const defaultPrefillCat = useMemo(
+    () =>
+      (prefillCategoryId != null
+        ? expenseCategories.find((c) => c.id === prefillCategoryId)
+        : undefined) ?? parentExpenseCategories[0],
+    [expenseCategories, parentExpenseCategories, prefillCategoryId]
+  );
+
   const [targetKind, setTargetKind] = useState<BudgetTargetKind>(
     initialAllocation?.targetKind ?? 'EXPENSE_CATEGORY'
   );
   const [categoryId, setCategoryId] = useState<number | undefined>(() => {
     if (initialAllocation?.categoryId != null) return initialAllocation.categoryId;
-    return parentExpenseCategories[0]?.id;
+    return defaultPrefillCat?.id;
   });
   const [walletId, setWalletId] = useState<number | undefined>(initialAllocation?.walletId);
   const [name, setName] = useState(
-    initialAllocation?.name ?? parentExpenseCategories[0]?.name ?? 'Makan & Minuman'
+    initialAllocation?.name ?? defaultPrefillCat?.name ?? 'Makan & Minuman'
   );
   const [percentageText, setPercentageText] = useState(
     String(initialAllocation?.percentage ?? 10)
   );
   const [iconKey, setIconKey] = useState(
-    initialAllocation?.iconKey ?? parentExpenseCategories[0]?.iconKey ?? 'food'
+    initialAllocation?.iconKey ?? defaultPrefillCat?.iconKey ?? 'food'
   );
   const [colorHex, setColorHex] = useState(
-    initialAllocation?.colorHex ?? parentExpenseCategories[0]?.colorHex ?? CATEGORY_COLOR_PALETTE[0]
+    initialAllocation?.colorHex ?? defaultPrefillCat?.colorHex ?? CATEGORY_COLOR_PALETTE[0]
   );
 
   const otherPercent =

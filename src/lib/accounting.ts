@@ -266,6 +266,15 @@ export interface BudgetAllocationProgress {
   status: BudgetAllocationStatus;
 }
 
+export interface UnbudgetedCategorySummary {
+  categoryId: number;
+  categoryName: string;
+  iconKey: string;
+  colorHex: string;
+  totalIdr: number;
+  txCount: number;
+}
+
 export interface BudgetSummary {
   periodStartAt: number | null;
   lastSalaryTx: Transaction | null;
@@ -277,6 +286,10 @@ export interface BudgetSummary {
   totalExpenseUsedIdr: number;
   totalSavedAndInvestedIdr: number;
   totalUsedIdr: number;
+  periodExpenseCount: number;
+  totalAllPostedExpenseCount: number;
+  unbudgetedExpenseIdr: number;
+  unbudgetedCategories: UnbudgetedCategorySummary[];
   items: BudgetAllocationProgress[];
 }
 
@@ -407,7 +420,7 @@ export function calculateBudgetSummary(
   const isManualResetNewer =
     manualResetAt > 0 &&
     (latestSalary == null ||
-      (startOfDayMillis(manualResetAt) > startOfDayMillis(latestSalary.occurredAt)) ||
+      startOfDayMillis(manualResetAt) > startOfDayMillis(latestSalary.occurredAt) ||
       (startOfDayMillis(manualResetAt) === startOfDayMillis(latestSalary.occurredAt) &&
         manualAnchorId >= latestSalary.id));
 
@@ -435,7 +448,13 @@ export function calculateBudgetSummary(
     const txDay = startOfDayMillis(tx.occurredAt);
     const salaryDay = startOfDayMillis(activeSalaryTx.occurredAt);
     if (txDay < salaryDay) return false;
-    if (txDay === salaryDay && tx.id < activeSalaryTx.id) return false;
+    if (
+      txDay === salaryDay &&
+      isSalaryTransaction(tx, categories, salaryCatId) &&
+      tx.id < activeSalaryTx.id
+    ) {
+      return false;
+    }
     return true;
   });
 
@@ -446,18 +465,30 @@ export function calculateBudgetSummary(
   for (const c of categories) categoriesById.set(c.id, c);
 
   const matchesCategory = (
-    targetCategoryId: number | undefined,
+    alloc: BudgetAllocation,
     txCategoryId: number | undefined,
     txSubCategoryId: number | undefined
   ): boolean => {
-    if (targetCategoryId == null) return false;
-    const targetCat = categoriesById.get(targetCategoryId);
-    if (targetCat?.parentId != null) {
-      return txSubCategoryId === targetCategoryId || txCategoryId === targetCategoryId;
+    const targetCategoryId = alloc.categoryId;
+    const targetCat = targetCategoryId != null ? categoriesById.get(targetCategoryId) : undefined;
+    if (targetCat != null) {
+      if (targetCat.parentId != null) {
+        return txSubCategoryId === targetCategoryId || txCategoryId === targetCategoryId;
+      }
+      if (txCategoryId === targetCategoryId || txSubCategoryId === targetCategoryId) return true;
+      if (txSubCategoryId != null) {
+        return categoriesById.get(txSubCategoryId)?.parentId === targetCategoryId;
+      }
+      return false;
     }
-    if (txCategoryId === targetCategoryId || txSubCategoryId === targetCategoryId) return true;
-    if (txSubCategoryId != null) {
-      return categoriesById.get(txSubCategoryId)?.parentId === targetCategoryId;
+    // Fallback berdasarkan kata kunci nama bila categoryId kosong/terhapus
+    const allocNorm = alloc.name.toLowerCase();
+    const txCatName = (txCategoryId != null ? categoriesById.get(txCategoryId)?.name : undefined)?.toLowerCase() ?? '';
+    const txSubName = (txSubCategoryId != null ? categoriesById.get(txSubCategoryId)?.name : undefined)?.toLowerCase() ?? '';
+    if (!txCatName && !txSubName) return false;
+    const firstWord = allocNorm.split(/[\s&/]+/)[0];
+    if (firstWord.length >= 4 && (txCatName.includes(firstWord) || txSubName.includes(firstWord))) {
+      return true;
     }
     return false;
   };
@@ -474,11 +505,11 @@ export function calculateBudgetSummary(
         if (tx.type !== 'EXPENSE') continue;
         if (tx.splits.length > 0) {
           for (const sp of tx.splits) {
-            if (matchesCategory(alloc.categoryId, sp.categoryId, sp.subCategoryId)) {
+            if (matchesCategory(alloc, sp.categoryId, sp.subCategoryId)) {
               usedIdr += sp.amountIdr;
             }
           }
-        } else if (matchesCategory(alloc.categoryId, tx.categoryId, tx.subCategoryId)) {
+        } else if (matchesCategory(alloc, tx.categoryId, tx.subCategoryId)) {
           usedIdr += tx.amountIdr;
         }
       }
@@ -508,11 +539,11 @@ export function calculateBudgetSummary(
         } else if (tx.type === 'EXPENSE' && alloc.categoryId != null) {
           if (tx.splits.length > 0) {
             for (const sp of tx.splits) {
-              if (matchesCategory(alloc.categoryId, sp.categoryId, sp.subCategoryId)) {
+              if (matchesCategory(alloc, sp.categoryId, sp.subCategoryId)) {
                 usedIdr += sp.amountIdr;
               }
             }
-          } else if (matchesCategory(alloc.categoryId, tx.categoryId, tx.subCategoryId)) {
+          } else if (matchesCategory(alloc, tx.categoryId, tx.subCategoryId)) {
             usedIdr += tx.amountIdr;
           }
         }
@@ -542,6 +573,60 @@ export function calculateBudgetSummary(
     };
   });
 
+  // Hitung pengeluaran periode aktif yang belum tertaut ke pos anggaran mana pun
+  const unbudgetedMap = new Map<number, UnbudgetedCategorySummary>();
+  let unbudgetedExpenseIdr = 0;
+
+  const isCoveredByAnyAllocation = (catId: number | undefined, subId: number | undefined): boolean =>
+    settings.allocations.some(
+      (a) =>
+        (a.targetKind === 'EXPENSE_CATEGORY' || a.categoryId != null) &&
+        matchesCategory(a, catId, subId)
+    );
+
+  const trackUnbudgeted = (catId: number | undefined, subId: number | undefined, amount: number) => {
+    if (amount <= 0 || isCoveredByAnyAllocation(catId, subId)) return;
+    unbudgetedExpenseIdr += amount;
+    const resolvedCat =
+      (catId != null ? categoriesById.get(catId) : undefined) ??
+      (subId != null ? categoriesById.get(subId) : undefined);
+    const parentCat =
+      resolvedCat?.parentId != null
+        ? categoriesById.get(resolvedCat.parentId) ?? resolvedCat
+        : resolvedCat;
+    if (!parentCat) return;
+    const cur = unbudgetedMap.get(parentCat.id);
+    if (cur) {
+      cur.totalIdr += amount;
+      cur.txCount += 1;
+    } else {
+      unbudgetedMap.set(parentCat.id, {
+        categoryId: parentCat.id,
+        categoryName: parentCat.name,
+        iconKey: parentCat.iconKey,
+        colorHex: parentCat.colorHex,
+        totalIdr: amount,
+        txCount: 1,
+      });
+    }
+  };
+
+  let periodExpenseCount = 0;
+  for (const tx of periodTxs) {
+    if (tx.type !== 'EXPENSE') continue;
+    periodExpenseCount += 1;
+    if (tx.splits.length > 0) {
+      for (const sp of tx.splits) trackUnbudgeted(sp.categoryId, sp.subCategoryId, sp.amountIdr);
+    } else {
+      trackUnbudgeted(tx.categoryId, tx.subCategoryId, tx.amountIdr);
+    }
+  }
+
+  const totalAllPostedExpenseCount = posted.filter((tx) => tx.type === 'EXPENSE').length;
+  const unbudgetedCategories = Array.from(unbudgetedMap.values()).sort(
+    (a, b) => b.totalIdr - a.totalIdr
+  );
+
   const totalAllocatedPercent = settings.allocations.reduce((sum, a) => sum + a.percentage, 0);
   const totalAllocatedIdr = items.reduce((sum, item) => sum + item.allocatedIdr, 0);
 
@@ -556,6 +641,10 @@ export function calculateBudgetSummary(
     totalExpenseUsedIdr,
     totalSavedAndInvestedIdr,
     totalUsedIdr: totalExpenseUsedIdr + totalSavedAndInvestedIdr,
+    periodExpenseCount,
+    totalAllPostedExpenseCount,
+    unbudgetedExpenseIdr,
+    unbudgetedCategories,
     items,
   };
 }
