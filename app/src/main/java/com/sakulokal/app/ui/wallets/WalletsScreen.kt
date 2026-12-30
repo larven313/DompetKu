@@ -29,7 +29,9 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -91,6 +93,7 @@ sealed interface WalletsEvent {
 
 data class WalletsUiState(
     val wallets: List<Wallet> = emptyList(),
+    val investmentCashByWallet: Map<Long, Long> = emptyMap(),
     val hideBalances: Boolean = false
 )
 
@@ -102,9 +105,14 @@ class WalletsViewModel @Inject constructor(
 
     val uiState: StateFlow<WalletsUiState> = combine(
         repository.observeWallets(),
+        repository.observeInvestmentCashByWallet(),
         repository.observePreferences()
-    ) { wallets, prefs ->
-        WalletsUiState(wallets = wallets, hideBalances = prefs.hideBalances)
+    ) { wallets, cashMap, prefs ->
+        WalletsUiState(
+            wallets = wallets,
+            investmentCashByWallet = cashMap,
+            hideBalances = prefs.hideBalances
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -116,6 +124,13 @@ class WalletsViewModel @Inject constructor(
 
     fun saveWallet(wallet: Wallet) {
         viewModelScope.launch { repository.saveWallet(wallet) }
+    }
+
+    fun setInvestmentCash(walletId: Long, cashIdr: Long) {
+        viewModelScope.launch {
+            repository.setInvestmentCash(walletId, cashIdr)
+            _events.emit(WalletsEvent.ShowMessage("Saldo Kas/RDN investasi diperbarui"))
+        }
     }
 
     fun reconcileWallet(walletId: Long, actualBalanceIdr: Long, note: String) {
@@ -158,13 +173,26 @@ fun WalletsScreen(
     onReconcileWallet: (Long, Long, String) -> Unit,
     onOpenQuickTransfer: () -> Unit,
     onDeleteWallets: (List<Long>) -> Unit = {},
+    onSetInvestmentCash: (Long, Long) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var editingWallet by remember { mutableStateOf<Wallet?>(null) }
     var showWalletEditor by remember { mutableStateOf(false) }
     var reconcileTarget by remember { mutableStateOf<Wallet?>(null) }
+    var cashEditTarget by remember { mutableStateOf<Wallet?>(null) }
+    var showInvestSyncGuide by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+
+    val investmentWallets = remember(state.wallets) {
+        state.wallets.filter { it.type == WalletType.INVESTMENT }
+    }
+    val totalInvestAsset = remember(investmentWallets) {
+        investmentWallets.sumOf { it.balanceIdr }
+    }
+    val totalInvestCash = remember(investmentWallets, state.investmentCashByWallet) {
+        investmentWallets.sumOf { state.investmentCashByWallet[it.id] ?: 0L }
+    }
 
     val haptic = LocalHapticFeedback.current
     val visibleWalletIds = remember(state.wallets) { state.wallets.map { it.id }.toSet() }
@@ -281,6 +309,75 @@ fun WalletsScreen(
             }
         }
 
+        if (!isSelectionMode && investmentWallets.isNotEmpty()) {
+            item(key = "investment_summary_card") {
+                val mask: (Long) -> String = { v ->
+                    if (state.hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(v)
+                }
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.TrendingUp,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text("Investasi & Kas (RDN)", style = MaterialTheme.typography.titleMedium)
+                            }
+                            TextButton(onClick = { showInvestSyncGuide = true }) {
+                                Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Hubungkan Bibit/Bareksa")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Nilai Aset", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(mask(totalInvestAsset), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Kas / RDN", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(mask(totalInvestCash), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            }
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text("Total Portofolio", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    mask(totalInvestAsset + totalInvestCash),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Ketuk \"Atur Kas\" pada kartu investasi untuk mencatat saldo kas/RDN yang belum dibelikan produk.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
         grouped.forEach { (type, walletsInGroup) ->
             item(key = "group_${type.name}") {
                 Text(
@@ -373,6 +470,15 @@ fun WalletsScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = balanceColor
                             )
+                            if (wallet.type == WalletType.INVESTMENT) {
+                                val rdnCash = state.investmentCashByWallet[wallet.id] ?: 0L
+                                Text(
+                                    text = "Kas / RDN: ${if (state.hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(rdnCash)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
 
                         if (isSelectionMode) {
@@ -382,6 +488,11 @@ fun WalletsScreen(
                             )
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (wallet.type == WalletType.INVESTMENT) {
+                                    TextButton(onClick = { cashEditTarget = wallet }) {
+                                        Text("Atur Kas")
+                                    }
+                                }
                                 IconButton(
                                     onClick = {
                                         editingWallet = wallet
@@ -459,6 +570,73 @@ fun WalletsScreen(
             onConfirm = { actual, note ->
                 onReconcileWallet(target.id, actual, note)
                 reconcileTarget = null
+            }
+        )
+    }
+
+    cashEditTarget?.let { target ->
+        val rupiahTransform = remember { RupiahVisualTransformation() }
+        var cashInput by remember(target.id) {
+            mutableStateOf((state.investmentCashByWallet[target.id] ?: 0L).takeIf { it > 0L }?.toString().orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { cashEditTarget = null },
+            title = { Text("Atur Kas / RDN — ${target.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Catat saldo kas atau RDN mengendap di ${target.name} yang belum dibelikan reksa dana / saham / emas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = cashInput,
+                        onValueChange = { cashInput = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Saldo Kas / RDN") },
+                        visualTransformation = rupiahTransform,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSetInvestmentCash(target.id, cashInput.toLongOrNull() ?: 0L)
+                    cashEditTarget = null
+                }) {
+                    Text("Simpan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cashEditTarget = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (showInvestSyncGuide) {
+        AlertDialog(
+            onDismissRequest = { showInvestSyncGuide = false },
+            title = { Text("Skema Integrasi Bibit & Bareksa") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Saat ini Bibit dan Bareksa belum menyediakan API publik pribadi untuk aplikasi pihak ketiga.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "3 opsi realistis yang aman di DompetKu:\n\n1. Parser Notifikasi / Gmail (Otomatis): Aktifkan centang Bibit, Bareksa & Gmail di menu Otomatisasi & Parser Notifikasi agar konfirmasi pembelian/top up otomatis masuk antrean draft.\n\n2. Catat Nilai Aset + Kas/RDN Terpisah: Gunakan tombol \"Sesuaikan\" untuk update NAB/nilai portofolio & \"Atur Kas\" untuk saldo RDN.\n\n3. Import E-Statement (CSV/XLSX): Rekap mutasi bulanan dari e-statement email Bibit/Bareksa lalu impor lewat menu Import & Export Data.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showInvestSyncGuide = false }) { Text("Mengerti") }
             }
         )
     }

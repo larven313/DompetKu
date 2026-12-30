@@ -41,6 +41,7 @@ import com.sakulokal.app.domain.model.NotificationLogItem
 import com.sakulokal.app.domain.model.NotificationMode
 import com.sakulokal.app.domain.model.NotificationRuleItem
 import com.sakulokal.app.domain.model.ProductCatalogItem
+import com.sakulokal.app.domain.model.ReceiptTrainingProfile
 import com.sakulokal.app.domain.model.RecurrenceFrequency
 import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.SavingsGoalItem
@@ -48,18 +49,23 @@ import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.model.TransactionFilter
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
+import com.sakulokal.app.domain.model.TripPlan
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.model.WalletBrandIconResolver
 import com.sakulokal.app.domain.model.WalletType
 import com.sakulokal.app.domain.repository.FinanceRepository
+import com.sakulokal.app.service.ReceiptScannerHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -86,9 +92,17 @@ class RoomFinanceRepository @Inject constructor(
         context.applicationContext.getSharedPreferences("sakulokal_budget_prefs", Context.MODE_PRIVATE)
     }
     private val storedBudgetState = MutableStateFlow<BudgetSettings?>(null)
+    private val storedTrips = MutableStateFlow<List<TripPlan>>(emptyList())
+    private val storedTripLinks = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    private val storedInvestmentCash = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    private val storedReceiptProfiles = MutableStateFlow<List<ReceiptTrainingProfile>>(emptyList())
 
     init {
         storedBudgetState.value = readBudgetSettingsFromPrefs()
+        storedTrips.value = readTripsFromPrefs()
+        storedTripLinks.value = readTripLinksFromPrefs()
+        storedInvestmentCash.value = readInvestmentCashFromPrefs()
+        storedReceiptProfiles.value = ReceiptScannerHelper.loadTrainingProfiles(context)
     }
 
     override fun observePreferences(): Flow<AppPreferences> =
@@ -158,6 +172,15 @@ class RoomFinanceRepository @Inject constructor(
     override fun observeAiSummaries(): Flow<List<AiSummaryRecord>> =
         aiSummaryDao.observeAll().map { list -> list.map { it.toDomain() } }
 
+    override fun observeTrips(): Flow<List<TripPlan>> = storedTrips.asStateFlow()
+
+    override fun observeTripLinks(): Flow<Map<Long, Long>> = storedTripLinks.asStateFlow()
+
+    override fun observeInvestmentCashByWallet(): Flow<Map<Long, Long>> = storedInvestmentCash.asStateFlow()
+
+    override fun observeReceiptTrainingProfiles(): Flow<List<ReceiptTrainingProfile>> =
+        storedReceiptProfiles.asStateFlow()
+
     override suspend fun completeOnboarding(
         primaryCurrency: String,
         cycleStartDay: Int,
@@ -184,16 +207,22 @@ class RoomFinanceRepository @Inject constructor(
                 wallets = walletDao.getAllWallets()
             }
             val current = preferenceDao.getPreferences() ?: AppPreferenceEntity()
+            val safeDay = cycleStartDay.coerceIn(1, 28)
             preferenceDao.upsert(
                 current.copy(
                     onboardingCompleted = true,
                     primaryCurrency = primaryCurrency,
-                    cycleStartDay = cycleStartDay.coerceIn(1, 28),
+                    cycleStartDay = safeDay,
                     appLockEnabled = enableAppLock,
                     pinHash = pinHash,
                     pinSalt = pinSalt,
                     defaultWalletId = current.defaultWalletId ?: wallets.firstOrNull()?.id
                 )
+            )
+            syncSalaryRecurringRuleInternal(
+                cycleStartDay = safeDay,
+                preferredAmountIdr = storedBudgetState.value?.manualBaseSalaryIdr?.takeIf { it > 0L },
+                preferredCategoryId = storedBudgetState.value?.salaryCategoryId
             )
         }
     }
@@ -208,16 +237,24 @@ class RoomFinanceRepository @Inject constructor(
     ) {
         database.withTransaction {
             val current = preferenceDao.getPreferences() ?: AppPreferenceEntity()
+            val resolvedCycleDay = cycleStartDay?.coerceIn(1, 28) ?: current.cycleStartDay
             preferenceDao.upsert(
                 current.copy(
                     primaryCurrency = primaryCurrency ?: current.primaryCurrency,
-                    cycleStartDay = cycleStartDay?.coerceIn(1, 28) ?: current.cycleStartDay,
+                    cycleStartDay = resolvedCycleDay,
                     appLockEnabled = appLockEnabled ?: current.appLockEnabled,
                     biometricEnabled = biometricEnabled ?: current.biometricEnabled,
                     pinHash = pinHash ?: current.pinHash,
                     pinSalt = pinSalt ?: current.pinSalt
                 )
             )
+            if (cycleStartDay != null) {
+                syncSalaryRecurringRuleInternal(
+                    cycleStartDay = resolvedCycleDay,
+                    preferredAmountIdr = storedBudgetState.value?.manualBaseSalaryIdr?.takeIf { it > 0L },
+                    preferredCategoryId = storedBudgetState.value?.salaryCategoryId
+                )
+            }
         }
     }
 
@@ -518,9 +555,20 @@ class RoomFinanceRepository @Inject constructor(
     }
 
     override suspend fun processDueRecurringRules(nowMillis: Long): Int = database.withTransaction {
+        val prefs = preferenceDao.getPreferences()
+        if (prefs?.onboardingCompleted == true) {
+            syncSalaryRecurringRuleInternal(
+                cycleStartDay = prefs.cycleStartDay,
+                preferredAmountIdr = storedBudgetState.value?.manualBaseSalaryIdr?.takeIf { it > 0L },
+                preferredCategoryId = storedBudgetState.value?.salaryCategoryId,
+                onlyCreateIfMissing = true
+            )
+        }
         val dueRules = recurringBillDao.getDueRules(nowMillis)
         var createdCount = 0
         for (rule in dueRules) {
+            // Lewati eksekusi otomatis jika nominal aturan (mis. Gaji Bulanan default) belum diatur > Rp0
+            if (rule.amountIdr <= 0L) continue
             var nextDue = rule.nextDueAt
             var safety = 0
             while (nextDue <= nowMillis && safety < 24) {
@@ -563,6 +611,92 @@ class RoomFinanceRepository @Inject constructor(
     override suspend fun saveBudgetSettings(settings: BudgetSettings) {
         writeBudgetSettingsToPrefs(settings)
         storedBudgetState.value = settings
+        database.withTransaction {
+            val prefs = preferenceDao.getPreferences() ?: AppPreferenceEntity()
+            syncSalaryRecurringRuleInternal(
+                cycleStartDay = prefs.cycleStartDay,
+                preferredAmountIdr = settings.manualBaseSalaryIdr.takeIf { it > 0L },
+                preferredCategoryId = settings.salaryCategoryId
+            )
+        }
+    }
+
+    private suspend fun syncSalaryRecurringRuleInternal(
+        cycleStartDay: Int,
+        preferredAmountIdr: Long? = null,
+        preferredCategoryId: Long? = null,
+        onlyCreateIfMissing: Boolean = false
+    ) {
+        val safeDay = cycleStartDay.coerceIn(1, 28)
+        val wallets = walletDao.getAllWallets().filterNot { it.isArchived }
+        val defaultWalletId = preferenceDao.getPreferences()?.defaultWalletId
+            ?.takeIf { id -> wallets.any { it.id == id } }
+            ?: wallets.firstOrNull { it.type == WalletType.BANK }?.id
+            ?: wallets.firstOrNull()?.id
+            ?: return
+
+        val categories = categoryDao.getAll()
+        val salaryCategory = preferredCategoryId?.let { id -> categories.firstOrNull { it.id == id } }
+            ?: categories.firstOrNull { it.kind == CategoryKind.INCOME && it.name.contains("Gaji", ignoreCase = true) }
+            ?: categories.firstOrNull { it.kind == CategoryKind.INCOME }
+
+        val nextDueMillis = computeNextSalaryDueMillis(safeDay)
+        val existingRules = recurringBillDao.observeAll().first()
+        val existingSalaryRule = existingRules.firstOrNull {
+            it.type == TransactionType.INCOME &&
+                (it.note.contains(AUTO_SALARY_TAG) || it.title.equals("Gaji Bulanan", ignoreCase = true))
+        }
+
+        if (existingSalaryRule != null) {
+            if (onlyCreateIfMissing) return
+            val resolvedAmount = when {
+                preferredAmountIdr != null && preferredAmountIdr > 0L -> preferredAmountIdr
+                existingSalaryRule.amountIdr > 0L -> existingSalaryRule.amountIdr
+                else -> 0L
+            }
+            recurringBillDao.update(
+                existingSalaryRule.copy(
+                    amountIdr = resolvedAmount,
+                    categoryId = salaryCategory?.id ?: existingSalaryRule.categoryId,
+                    nextDueAt = nextDueMillis,
+                    isActive = true,
+                    note = if (existingSalaryRule.note.contains(AUTO_SALARY_TAG)) existingSalaryRule.note else "Otomatis dari tanggal gajian (Tgl $safeDay) $AUTO_SALARY_TAG"
+                )
+            )
+        } else {
+            recurringBillDao.insert(
+                RecurringBillEntity(
+                    title = "Gaji Bulanan",
+                    type = TransactionType.INCOME,
+                    amountIdr = preferredAmountIdr ?: 0L,
+                    interestOrFeeIdr = 0L,
+                    walletId = defaultWalletId,
+                    categoryId = salaryCategory?.id,
+                    frequency = RecurrenceFrequency.MONTHLY,
+                    customIntervalValue = 1,
+                    customIntervalUnit = com.sakulokal.app.domain.model.CustomIntervalUnit.MONTHS,
+                    nextDueAt = nextDueMillis,
+                    reminderDaysBefore = 1,
+                    autoCreateTransaction = false,
+                    note = "Otomatis dari tanggal gajian (Tgl $safeDay) $AUTO_SALARY_TAG",
+                    isActive = true
+                )
+            )
+        }
+    }
+
+    private fun computeNextSalaryDueMillis(cycleStartDay: Int): Long {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val safeDay = cycleStartDay.coerceIn(1, 28)
+        val thisMonthCandidate = today.withDayOfMonth(safeDay.coerceAtMost(today.lengthOfMonth()))
+        val nextDate = if (!thisMonthCandidate.isBefore(today)) {
+            thisMonthCandidate
+        } else {
+            val nextMonth = today.plusMonths(1)
+            nextMonth.withDayOfMonth(safeDay.coerceAtMost(nextMonth.lengthOfMonth()))
+        }
+        return nextDate.atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
     }
 
     override suspend fun resetBudgetPeriodNow() {
@@ -1636,8 +1770,167 @@ class RoomFinanceRepository @Inject constructor(
         recurringBillDao.deleteAll()
         transactionDao.deleteAll()
         walletDao.deleteAll()
-        budgetPrefs.edit().remove("budget_settings_json").apply()
+        budgetPrefs.edit()
+            .remove("budget_settings_json")
+            .remove(KEY_TRIPS_JSON)
+            .remove(KEY_TRIP_LINKS_JSON)
+            .remove(KEY_INVESTMENT_CASH_JSON)
+            .apply()
         storedBudgetState.value = null
+        storedTrips.value = emptyList()
+        storedTripLinks.value = emptyMap()
+        storedInvestmentCash.value = emptyMap()
+    }
+
+    override suspend fun saveTrip(trip: TripPlan): Long {
+        val current = storedTrips.value.toMutableList()
+        val id = if (trip.id == 0L) (current.maxOfOrNull { it.id } ?: 0L) + 1L else trip.id
+        val normalized = trip.copy(id = id, name = trip.name.trim())
+        val idx = current.indexOfFirst { it.id == id }
+        if (idx >= 0) current[idx] = normalized else current.add(0, normalized)
+        val sorted = current.sortedByDescending { it.startAtMillis }
+        writeTripsToPrefs(sorted)
+        storedTrips.value = sorted
+        return id
+    }
+
+    override suspend fun deleteTrips(tripIds: Collection<Long>): Int {
+        val idSet = tripIds.toSet()
+        if (idSet.isEmpty()) return 0
+        val before = storedTrips.value
+        val after = before.filterNot { it.id in idSet }
+        val removed = before.size - after.size
+        if (removed > 0) {
+            writeTripsToPrefs(after)
+            storedTrips.value = after
+            val cleanedLinks = storedTripLinks.value.filterValues { it !in idSet }
+            writeTripLinksToPrefs(cleanedLinks)
+            storedTripLinks.value = cleanedLinks
+        }
+        return removed
+    }
+
+    override suspend fun linkTransactionToTrip(transactionId: Long, tripId: Long?) {
+        val next = storedTripLinks.value.toMutableMap()
+        if (tripId == null || tripId <= 0L) {
+            next.remove(transactionId)
+        } else {
+            next[transactionId] = tripId
+        }
+        writeTripLinksToPrefs(next)
+        storedTripLinks.value = next
+    }
+
+    override suspend fun setInvestmentCash(walletId: Long, cashIdr: Long) {
+        val next = storedInvestmentCash.value.toMutableMap()
+        val safeCash = cashIdr.coerceAtLeast(0L)
+        if (safeCash == 0L) {
+            next.remove(walletId)
+        } else {
+            next[walletId] = safeCash
+        }
+        writeInvestmentCashToPrefs(next)
+        storedInvestmentCash.value = next
+    }
+
+    override suspend fun saveReceiptTrainingProfile(profile: ReceiptTrainingProfile): Long {
+        val updated = ReceiptScannerHelper.saveTrainingProfile(context, profile)
+        storedReceiptProfiles.value = updated
+        return updated.firstOrNull {
+            it.merchantKeyword.equals(profile.merchantKeyword.trim(), ignoreCase = true)
+        }?.id ?: 0L
+    }
+
+    override suspend fun deleteReceiptTrainingProfiles(ids: Collection<Long>): Int {
+        val before = storedReceiptProfiles.value.size
+        val updated = ReceiptScannerHelper.deleteTrainingProfiles(context, ids)
+        storedReceiptProfiles.value = updated
+        return (before - updated.size).coerceAtLeast(0)
+    }
+
+    private fun readTripsFromPrefs(): List<TripPlan> {
+        val raw = budgetPrefs.getString(KEY_TRIPS_JSON, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        TripPlan(
+                            id = obj.optLong("id", (i + 1).toLong()),
+                            name = obj.optString("name", "Liburan"),
+                            startAtMillis = obj.optLong("startAtMillis", 0L),
+                            endAtMillis = obj.optLong("endAtMillis", 0L),
+                            budgetIdr = obj.optLong("budgetIdr", 0L),
+                            note = obj.optString("note", ""),
+                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }.sortedByDescending { it.startAtMillis }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeTripsToPrefs(trips: List<TripPlan>) {
+        val arr = JSONArray()
+        trips.forEach { t ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("name", t.name)
+                    put("startAtMillis", t.startAtMillis)
+                    put("endAtMillis", t.endAtMillis)
+                    put("budgetIdr", t.budgetIdr)
+                    put("note", t.note)
+                    put("createdAt", t.createdAt)
+                }
+            )
+        }
+        budgetPrefs.edit().putString(KEY_TRIPS_JSON, arr.toString()).apply()
+    }
+
+    private fun readTripLinksFromPrefs(): Map<Long, Long> {
+        val raw = budgetPrefs.getString(KEY_TRIP_LINKS_JSON, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = mutableMapOf<Long, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val txId = k.toLongOrNull() ?: continue
+                val tripId = obj.optLong(k, 0L)
+                if (tripId > 0L) map[txId] = tripId
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun writeTripLinksToPrefs(links: Map<Long, Long>) {
+        val obj = JSONObject()
+        links.forEach { (txId, tripId) -> obj.put(txId.toString(), tripId) }
+        budgetPrefs.edit().putString(KEY_TRIP_LINKS_JSON, obj.toString()).apply()
+    }
+
+    private fun readInvestmentCashFromPrefs(): Map<Long, Long> {
+        val raw = budgetPrefs.getString(KEY_INVESTMENT_CASH_JSON, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = mutableMapOf<Long, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val walletId = k.toLongOrNull() ?: continue
+                val cash = obj.optLong(k, 0L)
+                if (cash > 0L) map[walletId] = cash
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun writeInvestmentCashToPrefs(cashMap: Map<Long, Long>) {
+        val obj = JSONObject()
+        cashMap.forEach { (walletId, cash) -> obj.put(walletId.toString(), cash) }
+        budgetPrefs.edit().putString(KEY_INVESTMENT_CASH_JSON, obj.toString()).apply()
     }
 
     private fun readBudgetSettingsFromPrefs(): BudgetSettings? {
@@ -1703,5 +1996,9 @@ class RoomFinanceRepository @Inject constructor(
     private companion object {
         const val KEY_NOTIF_RULES_SEED_VERSION = "notif_rules_seed_version"
         const val NOTIF_RULES_SEED_VERSION = 2
+        const val KEY_TRIPS_JSON = "trips_plan_json"
+        const val KEY_TRIP_LINKS_JSON = "trip_tx_links_json"
+        const val KEY_INVESTMENT_CASH_JSON = "investment_cash_by_wallet_json"
+        const val AUTO_SALARY_TAG = "[AUTO_GAJI]"
     }
 }

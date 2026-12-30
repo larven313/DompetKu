@@ -4,6 +4,7 @@ import {
   CloseIcon,
   DeleteOutlineIcon,
   LockIcon,
+  RefreshIcon,
   RepeatIcon,
   SparklesIcon,
 } from './Icons';
@@ -18,12 +19,15 @@ import { RupiahInput } from './RupiahInput';
 import { WalletBrandBadge } from './WalletBrandBadge';
 import { formatDateId, formatRupiah, fromDateInputValue, toDateInputValue } from '../lib/accounting';
 import { presentTransactionNominal } from '../lib/nominalColors';
+import { learnReceiptProfileFromExample } from '../lib/receiptParser';
 import {
   AppPreferences,
   Category,
   DebtItem,
+  KNOWN_NOTIFICATION_APPS,
   NotificationRuleItem,
   ProductCatalogItem,
+  ReceiptTrainingProfile,
   RecurringRule,
   SavingsGoalItem,
   Wallet,
@@ -32,6 +36,7 @@ import {
 export type DrawerModuleRoute =
   | 'categories'
   | 'recurring_goals'
+  | 'trips'
   | 'debts'
   | 'catalog'
   | 'notifications'
@@ -48,14 +53,15 @@ export const DRAWER_NAV_GROUPS: Array<{
     items: [
       { key: 'categories', label: 'Kelola Kategori & Subkategori', subtitle: 'Tambah, ubah ikon/warna & hapus' },
       { key: 'recurring_goals', label: 'Tagihan Berulang & Target Tabungan', subtitle: 'Jadwal rutin & target dana' },
+      { key: 'trips', label: 'Pengeluaran Liburan', subtitle: 'Lacak biaya liburan sesuai tanggal & jam' },
       { key: 'debts', label: 'Buku Utang & Piutang', subtitle: 'Cicilan bayar & terima pelunasan' },
     ],
   },
   {
     groupLabel: 'Otomatisasi & Katalog',
     items: [
-      { key: 'catalog', label: 'Katalog Barcode Produk', subtitle: 'Daftar harga barang hasil scan' },
-      { key: 'notifications', label: 'Otomatisasi & Parser Notifikasi', subtitle: 'Allowlist m-banking & uji regex' },
+      { key: 'catalog', label: 'Katalog Barcode & Latih Struk', subtitle: 'Daftar harga barang & data latih scan' },
+      { key: 'notifications', label: 'Otomatisasi & Parser Notifikasi', subtitle: 'Centang bank/e-wallet & uji regex' },
     ],
   },
   {
@@ -206,6 +212,134 @@ export const RecurringAndGoalsSection: React.FC<{
 
   return (
     <div className="space-y-6">
+      <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Tagihan &amp; Pemasukan Berulang</h2>
+            <p className="text-xs text-slate-500">
+              Tap &amp; tahan jadwal untuk memilih banyak sekaligus.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {recurringRules.length > 0 && (
+              <button
+                type="button"
+                onClick={ruleSelection.toggleManualMode}
+                className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                  ruleSelection.isSelectionMode
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {ruleSelection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenNewRecurringTx}
+              className="min-h-[42px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
+            >
+              Buat Jadwal
+            </button>
+            <button
+              type="button"
+              onClick={onRunDueRecurring}
+              className="min-h-[42px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Cek Jatuh Tempo
+            </button>
+          </div>
+        </div>
+
+        {ruleSelection.isSelectionMode && (
+          <BulkSelectionBar
+            selectedCount={ruleSelection.activeSelectedIds.length}
+            allSelected={ruleSelection.allSelected}
+            totalCount={visibleRuleIds.length}
+            itemLabel="jadwal"
+            onClear={ruleSelection.clearSelection}
+            onToggleSelectAll={ruleSelection.toggleSelectAll}
+            onDelete={() => setConfirmDeleteRules(true)}
+          />
+        )}
+
+        {recurringRules.length === 0 ? (
+          <p className="text-sm text-slate-500 py-3">
+            Belum ada jadwal berulang. Centang "Transaksi Berulang?" saat mencatat transaksi baru.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {recurringRules.map((rule) => {
+              const wallet = wallets.find((w) => w.id === rule.walletId);
+              const nominal = presentTransactionNominal(rule.type, rule.amountIdr, rule.interestOrFeeIdr, hideBalances);
+              const isSelected = ruleSelection.activeSelectedIds.includes(rule.id);
+              return (
+                <SelectableContainer
+                  key={rule.id}
+                  isSelectionMode={ruleSelection.isSelectionMode}
+                  isSelected={isSelected}
+                  onLongPress={() => ruleSelection.enterAndToggle(rule.id)}
+                  onToggleSelect={() => ruleSelection.toggleItem(rule.id)}
+                  className={`py-3 flex items-center justify-between gap-3 rounded-xl select-none transition-colors ${
+                    isSelected
+                      ? 'bg-emerald-50/90 px-2.5 ring-1 ring-emerald-400/50 cursor-pointer'
+                      : ruleSelection.isSelectionMode
+                      ? 'px-2 hover:bg-slate-50 cursor-pointer'
+                      : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-emerald-700">
+                        <RepeatIcon />
+                      </span>
+                      <p className="text-sm font-semibold text-slate-900 truncate">{rule.title}</p>
+                      {(rule.note.includes('[AUTO_GAJI]') || rule.title.toLowerCase() === 'gaji bulanan') && (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          Otomatis Gajian
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {wallet?.name ?? 'Dompet'} · Berikutnya {formatDateId(rule.nextDueAt)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {rule.amountIdr <= 0 ? (
+                      <span className="text-xs text-slate-500">Isi nominal di Rencana</span>
+                    ) : (
+                      <span className={`text-sm font-semibold font-mono-num ${nominal.colorClass}`}>
+                        {nominal.formatted}
+                      </span>
+                    )}
+                    {ruleSelection.isSelectionMode ? (
+                      <SelectionCheckIndicator isSelected={isSelected} />
+                    ) : (
+                      <>
+                        <input
+                          type="checkbox"
+                          checked={rule.isActive}
+                          onChange={(e) => onToggleRule(rule.id, e.target.checked)}
+                          className="h-4 w-4 accent-emerald-700"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRule(rule.id)}
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-700"
+                          aria-label="Hapus jadwal"
+                        >
+                          <DeleteOutlineIcon />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </SelectableContainer>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -398,125 +532,6 @@ export const RecurringAndGoalsSection: React.FC<{
                       </button>
                     </div>
                   )}
-                </SelectableContainer>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Tagihan &amp; Pemasukan Berulang</h2>
-            <p className="text-xs text-slate-500">
-              Tap &amp; tahan jadwal untuk memilih banyak sekaligus.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {recurringRules.length > 0 && (
-              <button
-                type="button"
-                onClick={ruleSelection.toggleManualMode}
-                className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
-                  ruleSelection.isSelectionMode
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                {ruleSelection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenNewRecurringTx}
-              className="min-h-[42px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
-            >
-              Buat Jadwal
-            </button>
-            <button
-              type="button"
-              onClick={onRunDueRecurring}
-              className="min-h-[42px] px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Cek Jatuh Tempo
-            </button>
-          </div>
-        </div>
-
-        {ruleSelection.isSelectionMode && (
-          <BulkSelectionBar
-            selectedCount={ruleSelection.activeSelectedIds.length}
-            allSelected={ruleSelection.allSelected}
-            totalCount={visibleRuleIds.length}
-            itemLabel="jadwal"
-            onClear={ruleSelection.clearSelection}
-            onToggleSelectAll={ruleSelection.toggleSelectAll}
-            onDelete={() => setConfirmDeleteRules(true)}
-          />
-        )}
-
-        {recurringRules.length === 0 ? (
-          <p className="text-sm text-slate-500 py-3">
-            Belum ada jadwal berulang. Centang "Transaksi Berulang?" saat mencatat transaksi baru.
-          </p>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {recurringRules.map((rule) => {
-              const wallet = wallets.find((w) => w.id === rule.walletId);
-              const nominal = presentTransactionNominal(rule.type, rule.amountIdr, rule.interestOrFeeIdr, hideBalances);
-              const isSelected = ruleSelection.activeSelectedIds.includes(rule.id);
-              return (
-                <SelectableContainer
-                  key={rule.id}
-                  isSelectionMode={ruleSelection.isSelectionMode}
-                  isSelected={isSelected}
-                  onLongPress={() => ruleSelection.enterAndToggle(rule.id)}
-                  onToggleSelect={() => ruleSelection.toggleItem(rule.id)}
-                  className={`py-3 flex items-center justify-between gap-3 rounded-xl select-none transition-colors ${
-                    isSelected
-                      ? 'bg-emerald-50/90 px-2.5 ring-1 ring-emerald-400/50 cursor-pointer'
-                      : ruleSelection.isSelectionMode
-                      ? 'px-2 hover:bg-slate-50 cursor-pointer'
-                      : ''
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-emerald-700">
-                        <RepeatIcon />
-                      </span>
-                      <p className="text-sm font-semibold text-slate-900 truncate">{rule.title}</p>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      {wallet?.name ?? 'Dompet'} · Berikutnya {formatDateId(rule.nextDueAt)}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <span className={`text-sm font-semibold font-mono-num ${nominal.colorClass}`}>
-                      {nominal.formatted}
-                    </span>
-                    {ruleSelection.isSelectionMode ? (
-                      <SelectionCheckIndicator isSelected={isSelected} />
-                    ) : (
-                      <>
-                        <input
-                          type="checkbox"
-                          checked={rule.isActive}
-                          onChange={(e) => onToggleRule(rule.id, e.target.checked)}
-                          className="h-4 w-4 accent-emerald-700"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => onDeleteRule(rule.id)}
-                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-700"
-                          aria-label="Hapus jadwal"
-                        >
-                          <DeleteOutlineIcon />
-                        </button>
-                      </>
-                    )}
-                  </div>
                 </SelectableContainer>
               );
             })}
@@ -980,13 +995,30 @@ export const ProductCatalogSection: React.FC<{
   onAddProduct: (item: Omit<ProductCatalogItem, 'id'>) => void;
   onDeleteProduct: (id: number) => void;
   onDeleteProducts?: (ids: number[]) => void;
-}> = ({ items, onAddProduct, onDeleteProduct, onDeleteProducts }) => {
+  trainingProfiles?: ReceiptTrainingProfile[];
+  onSaveTrainingProfile?: (
+    profile: Omit<ReceiptTrainingProfile, 'id' | 'sampleCount' | 'updatedAt'>
+  ) => void;
+  onDeleteTrainingProfile?: (id: number) => void;
+}> = ({
+  items,
+  onAddProduct,
+  onDeleteProduct,
+  onDeleteProducts,
+  trainingProfiles = [],
+  onSaveTrainingProfile,
+  onDeleteTrainingProfile,
+}) => {
   const [query, setQuery] = useState('');
   const [barcode, setBarcode] = useState('');
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
   const [unit, setUnit] = useState('pcs');
   const [confirmDeleteProducts, setConfirmDeleteProducts] = useState(false);
+
+  const [trainMerchant, setTrainMerchant] = useState('');
+  const [trainAmount, setTrainAmount] = useState('');
+  const [trainText, setTrainText] = useState('');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -1157,6 +1189,87 @@ export const ProductCatalogSection: React.FC<{
           setConfirmDeleteProducts(false);
         }}
       />
+
+      {onSaveTrainingProfile && (
+        <div className="pt-5 mt-5 border-t border-slate-200 space-y-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Data Latih Scan Struk (Offline)</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Masukkan contoh teks struk (mis. Alfamart/Indomaret) beserta total belanjanya agar scan berikutnya lebih akurat.
+            </p>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const amt = Number(trainAmount.replace(/\D/g, '') || 0);
+              if (!trainMerchant.trim() || !trainText.trim() || amt <= 0) return;
+              onSaveTrainingProfile(learnReceiptProfileFromExample(trainMerchant, trainText, amt));
+              setTrainMerchant('');
+              setTrainAmount('');
+              setTrainText('');
+            }}
+            className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                value={trainMerchant}
+                onChange={(e) => setTrainMerchant(e.target.value)}
+                placeholder="Nama Toko (mis. Alfamart)"
+                className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs bg-white"
+                required
+              />
+              <RupiahInput
+                value={trainAmount}
+                onChange={setTrainAmount}
+                ariaLabel="Total belanja benar"
+                placeholder="Total belanja benar Rp"
+                className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-mono-num bg-white"
+              />
+            </div>
+            <textarea
+              value={trainText}
+              onChange={(e) => setTrainText(e.target.value)}
+              rows={3}
+              placeholder="Tempel teks struk contoh di sini (mis. TOTAL BELANJA Rp 45.500,00)"
+              className="w-full p-2.5 rounded-xl border border-slate-200 text-xs font-mono-num bg-white"
+              required
+            />
+            <button
+              type="submit"
+              className="min-h-[40px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
+            >
+              Latih Scanner
+            </button>
+          </form>
+
+          {trainingProfiles.length > 0 && (
+            <div className="divide-y divide-slate-100">
+              {trainingProfiles.map((p) => (
+                <div key={p.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">{p.merchantKeyword}</p>
+                    <p className="text-xs text-slate-500">
+                      {p.totalLabelHint ? `Label: "${p.totalLabelHint}"` : 'Pola umum'}
+                      {p.useNextLine ? ' · nominal di baris bawah' : ''} · {p.sampleCount} contoh
+                    </p>
+                  </div>
+                  {onDeleteTrainingProfile && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteTrainingProfile(p.id)}
+                      className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-rose-700 flex items-center justify-center"
+                      aria-label="Hapus profil latih"
+                    >
+                      <DeleteOutlineIcon />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 };
@@ -1170,15 +1283,52 @@ export const NotificationParserSection: React.FC<{
   onDeleteRule: (id: number) => void;
   onDeleteRules?: (ids: number[]) => void;
   onCreateDraftFromTest: (amountIdr: number, note: string, walletId: number, direction: 'EXPENSE' | 'INCOME') => void;
-}> = ({ rules, wallets, onToggleRule, onAddRule, onDeleteRule, onDeleteRules, onCreateDraftFromTest }) => {
+  onRefreshNotifications?: () => string;
+}> = ({
+  rules,
+  wallets,
+  onToggleRule,
+  onAddRule,
+  onDeleteRule,
+  onDeleteRules,
+  onCreateDraftFromTest,
+  onRefreshNotifications,
+}) => {
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [sampleText, setSampleText] = useState(
     'BYOND by BSI - Transaksi Pembayaran QRIS MPM Kamu Berhasil\nNominal Transaksi\nRp 105.000,00\nTanggal\n17 Des 2026'
   );
   const [testRuleId, setTestRuleId] = useState<number>(rules[0]?.id ?? 0);
   const [ruleName, setRuleName] = useState('');
+  const [selectedPackages, setSelectedPackages] = useState<string[]>([
+    'id.co.bankbsi.byond',
+    'com.google.android.gm',
+  ]);
+  const [showAdvancedPkg, setShowAdvancedPkg] = useState(false);
   const [pkgName, setPkgName] = useState('id.co.bankbsi.byond, com.google.android.gm');
   const [regexStr, setRegexStr] = useState('(?:Rp|IDR)\\s*([\\d.,]+)');
   const [confirmDeleteRules, setConfirmDeleteRules] = useState(false);
+
+  const groupedAppOptions = useMemo(() => {
+    const groups: Record<string, typeof KNOWN_NOTIFICATION_APPS> = {};
+    KNOWN_NOTIFICATION_APPS.forEach((opt) => {
+      if (!groups[opt.group]) groups[opt.group] = [];
+      groups[opt.group].push(opt);
+    });
+    return Object.entries(groups);
+  }, []);
+
+  const togglePackage = (pkg: string, label: string, group: string) => {
+    setSelectedPackages((prev) => {
+      const exists = prev.includes(pkg);
+      const next = exists ? prev.filter((p) => p !== pkg) : [...prev, pkg];
+      setPkgName(next.join(', '));
+      if (!exists && !ruleName.trim() && group !== 'Email') {
+        setRuleName(label);
+      }
+      return next;
+    });
+  };
 
   const visibleRuleIds = useMemo(() => rules.map((r) => r.id), [rules]);
   const nRuleSelection = useMultiSelect(visibleRuleIds);
@@ -1209,31 +1359,50 @@ export const NotificationParserSection: React.FC<{
           <div>
             <h1 className="text-lg font-bold text-slate-900">Allowlist Parser Notifikasi M-Banking, E-Wallet &amp; Email</h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tap &amp; tahan aturan untuk memilih banyak sekaligus. Mendukung package majemuk (pisah koma) termasuk Gmail.
+              Cukup centang aplikasi yang ingin dibaca notifikasinya tanpa perlu mengetik package manual.
             </p>
           </div>
-          {rules.length > 0 && (
-            <button
-              type="button"
-              onClick={nRuleSelection.toggleManualMode}
-              className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
-                nRuleSelection.isSelectionMode
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              {nRuleSelection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onRefreshNotifications && (
+              <button
+                type="button"
+                onClick={() => setScanNotice(onRefreshNotifications())}
+                className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <RefreshIcon />
+                <span>Refresh &amp; Pindai Notif</span>
+              </button>
+            )}
+            {rules.length > 0 && (
+              <button
+                type="button"
+                onClick={nRuleSelection.toggleManualMode}
+                className={`min-h-[40px] px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
+                  nRuleSelection.isSelectionMode
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {nRuleSelection.isSelectionMode ? 'Selesai Pilih' : 'Pilih Banyak'}
+              </button>
+            )}
+          </div>
         </div>
+
+        {scanNotice && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-900">
+            {scanNotice}
+          </div>
+        )}
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!ruleName.trim() || !pkgName.trim()) return;
+            const finalPkg = (selectedPackages.length > 0 ? selectedPackages.join(', ') : pkgName).trim();
+            if (!ruleName.trim() || !finalPkg) return;
             onAddRule({
               ruleName: ruleName.trim(),
-              packageName: pkgName.trim(),
+              packageName: finalPkg,
               mode: 'DRAFT_QUEUE',
               direction: 'EXPENSE',
               amountRegex: regexStr.trim() || '(?:Rp|IDR)\\s*([\\d.,]+)',
@@ -1243,37 +1412,97 @@ export const NotificationParserSection: React.FC<{
             });
             setRuleName('');
           }}
-          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3.5"
+          className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3"
         >
-          <input
-            type="text"
-            value={ruleName}
-            onChange={(e) => setRuleName(e.target.value)}
-            placeholder="Nama aturan (misal: BYOND by BSI Keluar)"
-            className="sm:col-span-4 min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs bg-white"
-            required
-          />
-          <input
-            type="text"
-            value={pkgName}
-            onChange={(e) => setPkgName(e.target.value)}
-            placeholder="Package Android (pisah koma, mis. com.shopee.id, com.google.android.gm)"
-            className="sm:col-span-4 min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-mono-num bg-white"
-            required
-          />
-          <input
-            type="text"
-            value={regexStr}
-            onChange={(e) => setRegexStr(e.target.value)}
-            placeholder="Regex nominal"
-            className="sm:col-span-2 min-h-[40px] px-2.5 rounded-xl border border-slate-200 text-xs font-mono-num bg-white"
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+            <input
+              type="text"
+              value={ruleName}
+              onChange={(e) => setRuleName(e.target.value)}
+              placeholder="Nama aturan (misal: BYOND by BSI Keluar)"
+              className="sm:col-span-9 min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs bg-white"
+              required
+            />
+            <button
+              type="submit"
+              disabled={selectedPackages.length === 0 && !pkgName.trim()}
+              className="sm:col-span-3 min-h-[40px] px-3 rounded-xl bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-semibold"
+            >
+              Tambah Aturan
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            <p className="text-xs font-semibold text-slate-700">
+              Centang Aplikasi Sumber Notifikasi ({selectedPackages.length} dipilih):
+            </p>
+            {groupedAppOptions.map(([group, apps]) => (
+              <div key={group} className="space-y-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">{group}</p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {apps.map((app) => {
+                    const checked = selectedPackages.includes(app.packageName);
+                    return (
+                      <label
+                        key={app.packageName}
+                        className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-emerald-50 border-emerald-400 text-emerald-950 font-semibold'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => togglePackage(app.packageName, app.label, app.group)}
+                          className="h-4 w-4 accent-emerald-700 shrink-0"
+                        />
+                        <span className="truncate">{app.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+
           <button
-            type="submit"
-            className="sm:col-span-2 min-h-[40px] px-3 rounded-xl bg-emerald-700 text-white text-xs font-semibold"
+            type="button"
+            onClick={() => setShowAdvancedPkg((p) => !p)}
+            className="text-xs font-semibold text-emerald-700 hover:underline"
           >
-            Tambah
+            {showAdvancedPkg
+              ? 'Sembunyikan Opsi Lanjutan'
+              : 'Opsi Lanjutan (Regex & Package Manual)'}
           </button>
+
+          {showAdvancedPkg && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                value={pkgName}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setPkgName(raw);
+                  setSelectedPackages(
+                    raw
+                      .split(/[,\n;]/)
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                  );
+                }}
+                placeholder="Package manual (pisah koma)"
+                className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-mono-num bg-white"
+              />
+              <input
+                type="text"
+                value={regexStr}
+                onChange={(e) => setRegexStr(e.target.value)}
+                placeholder="Regex nominal"
+                className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-mono-num bg-white"
+              />
+            </div>
+          )}
         </form>
 
         {nRuleSelection.isSelectionMode && (

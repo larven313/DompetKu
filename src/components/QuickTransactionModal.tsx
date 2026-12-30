@@ -18,15 +18,18 @@ import {
   fromDateInputValue,
   toDateInputValue,
 } from '../lib/accounting';
+import { learnReceiptProfileFromExample, parseReceiptTextWithProfiles } from '../lib/receiptParser';
 import {
   Category,
   CustomIntervalUnit,
   InputSource,
+  ReceiptTrainingProfile,
   RecurrenceFrequency,
   RecurringConfigInput,
   Transaction,
   TransactionSplit,
   TransactionType,
+  TripPlan,
   Wallet,
 } from '../types/finance';
 
@@ -38,11 +41,17 @@ interface QuickTransactionModalProps {
   initialType?: TransactionType;
   initialCategoryId?: number;
   initialDestWalletId?: number;
+  initialIsRecurring?: boolean;
   openScanOnStart?: boolean;
+  trips?: TripPlan[];
+  trainingProfiles?: ReceiptTrainingProfile[];
   onClose: () => void;
   onCreateCategory: (cat: Omit<Category, 'id'>) => Category;
   onUpdateCategory: (cat: Category) => void;
   onDeleteCategory: (categoryId: number) => void;
+  onSaveReceiptTraining?: (
+    profile: Omit<ReceiptTrainingProfile, 'id' | 'sampleCount' | 'updatedAt'>
+  ) => void;
   onSave: (tx: Omit<Transaction, 'id'>, existingId?: number, recurring?: RecurringConfigInput) => void;
 }
 
@@ -51,6 +60,8 @@ interface PendingScanDraft {
   amountText: string;
   receiptCode: string;
   occurredAt: number;
+  rawText: string;
+  confidenceNote: string;
 }
 
 export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
@@ -61,11 +72,15 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
   initialType = 'EXPENSE',
   initialCategoryId,
   initialDestWalletId,
+  initialIsRecurring = false,
   openScanOnStart = false,
+  trips = [],
+  trainingProfiles = [],
   onClose,
   onCreateCategory,
   onUpdateCategory,
   onDeleteCategory,
+  onSaveReceiptTraining,
   onSave,
 }) => {
   const isEditing = Boolean(initialTransaction);
@@ -147,10 +162,14 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
     () => initialTransaction?.occurredAt ?? Date.now()
   );
 
-  const [isRecurring, setIsRecurring] = useState(false);
+  const [isRecurring, setIsRecurring] = useState(() => (!isEditing ? initialIsRecurring : false));
   const [frequency, setFrequency] = useState<RecurrenceFrequency>('MONTHLY');
   const [customIntervalValue, setCustomIntervalValue] = useState('2');
   const [customIntervalUnit, setCustomIntervalUnit] = useState<CustomIntervalUnit>('WEEKS');
+  const [linkTripChecked, setLinkTripChecked] = useState(() => Boolean(initialTransaction?.tripId));
+  const [selectedTripId, setSelectedTripId] = useState<number | null>(
+    () => initialTransaction?.tripId ?? null
+  );
 
   const [merchantName, setMerchantName] = useState(
     initialTransaction?.type === 'TRANSFER' ? initialTransaction.merchantName : ''
@@ -181,6 +200,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
 
   const [showScanPanel, setShowScanPanel] = useState(openScanOnStart && !isEditing && type === 'EXPENSE');
   const [pendingScan, setPendingScan] = useState<PendingScanDraft | null>(null);
+  const [saveScanAsTraining, setSaveScanAsTraining] = useState(true);
 
   const [showCategoryModal, setShowCategoryModal] = useState<{
     parentId: number | null;
@@ -229,20 +249,28 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
     if (!file) return;
     const digitsMatch = file.name.match(/(\d{4,7})/);
     const cleanMerchant = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    const fakeText = `${cleanMerchant || 'Struk Belanja'}\nTOTAL BELANJA Rp ${digitsMatch ? digitsMatch[1] : '87.500,00'}`;
+    const parsed = parseReceiptTextWithProfiles(fakeText, trainingProfiles);
     setPendingScan({
-      merchantName: cleanMerchant || 'Struk Pembayaran',
-      amountText: digitsMatch ? digitsMatch[1] : '87500',
-      receiptCode: `STRUK-${String(Date.now()).slice(-6)}`,
+      merchantName: parsed.merchantName,
+      amountText: parsed.amountIdr > 0 ? String(parsed.amountIdr) : '87500',
+      receiptCode: parsed.receiptCode || `STRUK-${String(Date.now()).slice(-6)}`,
       occurredAt: Date.now(),
+      rawText: fakeText,
+      confidenceNote: parsed.confidenceNote,
     });
   };
 
   const handleSampleScan = () => {
+    const sampleRaw = 'ALFAMART KEMANG\nTOTAL ITEM 3\nSUBTOTAL 94.500\nTOTAL BELANJA Rp 94.500,00\nTUNAI 100.000\nKEMBALI 5.500';
+    const parsed = parseReceiptTextWithProfiles(sampleRaw, trainingProfiles);
     setPendingScan({
-      merchantName: 'Indomaret Kemang Timur',
-      amountText: '94500',
-      receiptCode: `IDM-${String(Date.now()).slice(-6)}`,
+      merchantName: parsed.merchantName,
+      amountText: String(parsed.amountIdr || 94500),
+      receiptCode: parsed.receiptCode || `ALF-${String(Date.now()).slice(-6)}`,
       occurredAt: Date.now(),
+      rawText: sampleRaw,
+      confidenceNote: parsed.confidenceNote,
     });
   };
 
@@ -285,6 +313,18 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
           }
         : undefined;
 
+    const nowMs = Date.now();
+    const autoTripMatch =
+      type === 'EXPENSE'
+        ? trips.find((tr) => occurredAt >= tr.startAtMillis && occurredAt <= tr.endAtMillis)
+        : undefined;
+    const upcomingTripsList =
+      type === 'EXPENSE' ? trips.filter((tr) => tr.endAtMillis >= nowMs) : [];
+    const resolvedTripId =
+      type === 'EXPENSE' && !autoTripMatch && linkTripChecked && upcomingTripsList.length > 0
+        ? selectedTripId ?? upcomingTripsList[0].id
+        : null;
+
     onSave(
       {
         type,
@@ -302,6 +342,7 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
         inputSource,
         isDraft: initialTransaction?.isDraft ?? false,
         splits: parsedSplits,
+        tripId: resolvedTripId,
       },
       initialTransaction?.id,
       recurringConfig
@@ -430,6 +471,18 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
                         className="min-h-[44px] px-3 rounded-lg border border-slate-200 text-sm font-mono-num"
                       />
                     </div>
+                    {pendingScan.confidenceNote && (
+                      <p className="text-[11px] font-medium text-emerald-700">{pendingScan.confidenceNote}</p>
+                    )}
+                    <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={saveScanAsTraining}
+                        onChange={(e) => setSaveScanAsTraining(e.target.checked)}
+                        className="h-4 w-4 accent-emerald-700"
+                      />
+                      <span>Simpan koreksi sebagai data latih struk toko ini</span>
+                    </label>
                     <div className="flex gap-2 pt-1">
                       <button
                         type="button"
@@ -442,6 +495,22 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
                         type="button"
                         onClick={() => {
                           const scannedMerchant = pendingScan.merchantName.trim();
+                          const correctedAmt = Number(pendingScan.amountText.replace(/\D/g, '') || 0);
+                          if (
+                            saveScanAsTraining &&
+                            onSaveReceiptTraining &&
+                            pendingScan.rawText &&
+                            scannedMerchant &&
+                            correctedAmt > 0
+                          ) {
+                            onSaveReceiptTraining(
+                              learnReceiptProfileFromExample(
+                                scannedMerchant,
+                                pendingScan.rawText,
+                                correctedAmt
+                              )
+                            );
+                          }
                           if (scannedMerchant) {
                             setNote((prev) =>
                               prev.trim() ? `${scannedMerchant} · ${prev.trim()}` : scannedMerchant
@@ -847,6 +916,78 @@ export const QuickTransactionModal: React.FC<QuickTransactionModalProps> = ({
             )}
           </div>
         )}
+
+        {/* 7b. Pengeluaran Liburan (otomatis jika tanggal+jam cocok, atau pilihan manual jika ada liburan mendatang) */}
+        {type === 'EXPENSE' &&
+          trips.length > 0 &&
+          (() => {
+            const autoMatched = trips.find(
+              (tr) => occurredAt >= tr.startAtMillis && occurredAt <= tr.endAtMillis
+            );
+            const upcomingTrips = trips
+              .filter((tr) => tr.endAtMillis >= Date.now())
+              .sort((a, b) => a.startAtMillis - b.startAtMillis);
+            if (autoMatched) {
+              return (
+                <div className="border border-emerald-200 bg-emerald-50 rounded-xl p-3 space-y-0.5">
+                  <p className="text-xs font-bold text-emerald-900">
+                    Otomatis masuk ke liburan: {autoMatched.name}
+                  </p>
+                  <p className="text-[11px] text-emerald-700">
+                    Transaksi ini tetap tercatat normal di menu Transaksi.
+                  </p>
+                </div>
+              );
+            }
+            if (upcomingTrips.length === 0) return null;
+            return (
+              <div className="border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <span className="text-sm font-semibold text-slate-900 block">
+                      Masuk ke Anggaran Liburan?
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      Untuk tiket atau hotel yang dibayar di luar tanggal liburan
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={linkTripChecked}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setLinkTripChecked(next);
+                      setSelectedTripId(next ? selectedTripId ?? upcomingTrips[0].id : null);
+                    }}
+                    className="h-5 w-5 accent-emerald-700"
+                  />
+                </label>
+                {linkTripChecked && upcomingTrips.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">
+                    {upcomingTrips.map((tr) => (
+                      <button
+                        key={tr.id}
+                        type="button"
+                        onClick={() => setSelectedTripId(tr.id)}
+                        className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                          (selectedTripId ?? upcomingTrips[0].id) === tr.id
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {tr.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {linkTripChecked && upcomingTrips.length === 1 && (
+                  <p className="text-xs font-semibold text-emerald-700">
+                    Akan dicatat ke: {upcomingTrips[0].name}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
         {/* 8. Keterangan Opsional (Judul/Nama Toko dihilangkan untuk Pengeluaran & Pemasukan) */}
         <div className="space-y-2.5">

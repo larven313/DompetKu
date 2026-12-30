@@ -283,6 +283,77 @@ data class AiSummaryRecord(
     val updatedDateKey: String
 )
 
+data class TripPlan(
+    val id: Long = 0L,
+    val name: String,
+    val startAtMillis: Long,
+    val endAtMillis: Long,
+    val budgetIdr: Long = 0L,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class ReceiptTrainingProfile(
+    val id: Long = 0L,
+    val merchantKeyword: String,
+    val totalLabelHint: String = "",
+    val useNextLine: Boolean = false,
+    val sampleText: String = "",
+    val correctedAmountIdr: Long = 0L,
+    val sampleCount: Int = 1,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class NotificationAppOption(
+    val label: String,
+    val packageName: String,
+    val group: String
+)
+
+object KnownNotificationApps {
+    val ALL: List<NotificationAppOption> = listOf(
+        // E-Wallet
+        NotificationAppOption("ShopeePay / Shopee", "com.shopee.id", "E-Wallet"),
+        NotificationAppOption("GoPay / Gojek", "com.gojek.app", "E-Wallet"),
+        NotificationAppOption("GoPay App", "com.gojek.gopay", "E-Wallet"),
+        NotificationAppOption("DANA", "id.dana", "E-Wallet"),
+        NotificationAppOption("OVO", "ovo.id", "E-Wallet"),
+        NotificationAppOption("LinkAja", "com.telkom.mwallet", "E-Wallet"),
+        // Bank & m-Banking
+        NotificationAppOption("BYOND by BSI", "id.co.bankbsi.byond", "Bank & m-Banking"),
+        NotificationAppOption("BSI Mobile (Lama)", "com.bsm.activity2", "Bank & m-Banking"),
+        NotificationAppOption("Bank Jago", "com.jago.digitalBanking", "Bank & m-Banking"),
+        NotificationAppOption("myBCA", "com.bca.mybca.omni.android", "Bank & m-Banking"),
+        NotificationAppOption("BCA Mobile", "com.bca", "Bank & m-Banking"),
+        NotificationAppOption("Livin' by Mandiri", "id.bmri.livin", "Bank & m-Banking"),
+        NotificationAppOption("BRImo (BRI)", "id.co.bri.brimo", "Bank & m-Banking"),
+        NotificationAppOption("wondr by BNI", "id.bni.wondr", "Bank & m-Banking"),
+        NotificationAppOption("BNI Mobile", "src.com.bni", "Bank & m-Banking"),
+        NotificationAppOption("SeaBank", "id.co.bankbkemobile.digitalbank", "Bank & m-Banking"),
+        NotificationAppOption("Jenius", "com.btpn.dc", "Bank & m-Banking"),
+        NotificationAppOption("CIMB OCTO", "id.co.cimbniaga.mobile.android", "Bank & m-Banking"),
+        NotificationAppOption("Blu by BCA Digital", "com.bcadigital.blu", "Bank & m-Banking"),
+        NotificationAppOption("PermataME", "net.myinfosys.PermataMobileX", "Bank & m-Banking"),
+        NotificationAppOption("Superbank", "id.co.superbank.mobile", "Bank & m-Banking"),
+        NotificationAppOption("Bibit", "com.bibit.bibitid", "Investasi"),
+        NotificationAppOption("Bareksa", "com.bareksa.app", "Investasi"),
+        // Email
+        NotificationAppOption("Gmail", "com.google.android.gm", "Email"),
+        NotificationAppOption("Outlook", "com.microsoft.office.outlook", "Email"),
+        NotificationAppOption("Samsung Email", "com.samsung.android.email.provider", "Email"),
+        NotificationAppOption("Yahoo Mail", "com.yahoo.mobile.client.android.mail", "Email")
+    )
+
+    fun parsePackages(raw: String): Set<String> = raw
+        .split(",", ";", "\n")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+
+    fun labelForPackage(pkg: String): String =
+        ALL.firstOrNull { it.packageName.equals(pkg, ignoreCase = true) }?.label ?: pkg
+}
+
 data class HomeUiState(
     val preferences: AppPreferences = AppPreferences(),
     val summary: CashflowSummary = CashflowSummary(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L),
@@ -296,4 +367,3 @@ data class HomeUiState(
     val budgetSummary: BudgetSummary = BudgetSummary(),
     val homeAiSummary: AiSummaryRecord? = null
 )
-

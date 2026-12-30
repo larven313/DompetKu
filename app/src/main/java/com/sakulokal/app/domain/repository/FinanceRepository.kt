@@ -10,11 +10,13 @@ import com.sakulokal.app.domain.model.DebtItem
 import com.sakulokal.app.domain.model.NotificationLogItem
 import com.sakulokal.app.domain.model.NotificationRuleItem
 import com.sakulokal.app.domain.model.ProductCatalogItem
+import com.sakulokal.app.domain.model.ReceiptTrainingProfile
 import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.SavingsGoalItem
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.model.TransactionFilter
 import com.sakulokal.app.domain.model.TransactionWithDetails
+import com.sakulokal.app.domain.model.TripPlan
 import com.sakulokal.app.domain.model.Wallet
 import kotlinx.coroutines.flow.Flow
 
@@ -36,6 +38,10 @@ interface FinanceRepository {
     fun observeNotificationRules(): Flow<List<NotificationRuleItem>>
     fun observeNotificationLogs(): Flow<List<NotificationLogItem>>
     fun observeAiSummaries(): Flow<List<AiSummaryRecord>>
+    fun observeTrips(): Flow<List<TripPlan>>
+    fun observeTripLinks(): Flow<Map<Long, Long>>
+    fun observeInvestmentCashByWallet(): Flow<Map<Long, Long>>
+    fun observeReceiptTrainingProfiles(): Flow<List<ReceiptTrainingProfile>>
 
     suspend fun completeOnboarding(
         primaryCurrency: String,
@@ -145,6 +151,12 @@ interface FinanceRepository {
         customEndMillis: Long? = null
     ): String
 
+    suspend fun saveTrip(trip: TripPlan): Long
+    suspend fun deleteTrips(tripIds: Collection<Long>): Int
+    suspend fun linkTransactionToTrip(transactionId: Long, tripId: Long?)
+    suspend fun setInvestmentCash(walletId: Long, cashIdr: Long)
+    suspend fun saveReceiptTrainingProfile(profile: ReceiptTrainingProfile): Long
+    suspend fun deleteReceiptTrainingProfiles(ids: Collection<Long>): Int
     suspend fun loadSampleSeedData()
     suspend fun clearAllData()
 }

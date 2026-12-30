@@ -15,6 +15,7 @@ import {
   MenuIcon,
   QrCodeScannerIcon,
   ReceiptLongIcon,
+  RefreshIcon,
   SearchIcon,
   SwapHorizIcon,
   TrackChangesIcon,
@@ -36,6 +37,7 @@ import {
 import { ExpenseAnalyticsView, HomeExpenseChartPreviewCard } from './components/ExpenseAnalyticsView';
 import { QuickTransactionModal } from './components/QuickTransactionModal';
 import { RupiahInput } from './components/RupiahInput';
+import { TripsSection } from './components/TripsSection';
 import { WalletBrandBadge, WalletBrandPickerModal } from './components/WalletBrandBadge';
 import {
   calculateBudgetSummary,
@@ -70,6 +72,7 @@ import {
   resolveExportDateRange,
 } from './lib/portability';
 import { detectBrandByName } from './lib/walletBrands';
+import { computeNextSalaryDueMillis } from './lib/receiptParser';
 import {
   AiSummaryRecord,
   AppPreferences,
@@ -79,11 +82,13 @@ import {
   DebtItem,
   NotificationRuleItem,
   ProductCatalogItem,
+  ReceiptTrainingProfile,
   RecurringConfigInput,
   RecurringRule,
   SavingsGoalItem,
   Transaction,
   TransactionType,
+  TripPlan,
   Wallet,
   WalletType,
 } from './types/finance';
@@ -176,6 +181,8 @@ interface PersistedState {
   notificationRules: NotificationRuleItem[];
   transactions: Transaction[];
   budgetSettings: BudgetSettings;
+  trips: TripPlan[];
+  receiptTrainingProfiles: ReceiptTrainingProfile[];
   aiSummaryCache: Record<string, AiSummaryRecord>;
   nextId: number;
 }
@@ -208,6 +215,8 @@ function createEmptyState(cycleStartDay = 1, appLockEnabled = false): PersistedS
     notificationRules: DEFAULT_NOTIFICATION_RULES,
     transactions: [],
     budgetSettings: createDefaultBudgetSettings(DEFAULT_CATEGORIES),
+    trips: [],
+    receiptTrainingProfiles: [],
     aiSummaryCache: {},
     nextId: 300,
   };
@@ -231,7 +240,7 @@ function createSampleState(cycleStartDay = 1, appLockEnabled = false): Persisted
       { id: 2, name: 'Bank BCA', type: 'BANK', iconKey: 'brand_bca', balanceIdr: 14_250_000, initialBalanceIdr: 14_250_000, accountLabel: '•••• 4812' },
       { id: 3, name: 'GoPay', type: 'EWALLET', iconKey: 'brand_gopay', balanceIdr: 840_000, initialBalanceIdr: 840_000 },
       { id: 4, name: 'ShopeePay', type: 'EWALLET', iconKey: 'brand_shopeepay', balanceIdr: 425_000, initialBalanceIdr: 425_000 },
-      { id: 5, name: 'Bibit', type: 'INVESTMENT', iconKey: 'brand_bibit', balanceIdr: 3_500_000, initialBalanceIdr: 3_500_000 },
+      { id: 5, name: 'Bibit', type: 'INVESTMENT', iconKey: 'brand_bibit', balanceIdr: 3_500_000, initialBalanceIdr: 3_500_000, cashBalanceIdr: 250_000 },
     ],
     categories: DEFAULT_CATEGORIES,
     budgetSettings: createDefaultBudgetSettings(DEFAULT_CATEGORIES),
@@ -384,6 +393,8 @@ function createSampleState(cycleStartDay = 1, appLockEnabled = false): Persisted
         splits: [],
       },
     ],
+    trips: [],
+    receiptTrainingProfiles: [],
     aiSummaryCache: {},
     nextId: 300,
   };
@@ -447,6 +458,10 @@ export default function App() {
             parsed.budgetSettings && Array.isArray(parsed.budgetSettings.allocations)
               ? parsed.budgetSettings
               : createDefaultBudgetSettings(cats),
+          trips: Array.isArray(parsed.trips) ? parsed.trips : [],
+          receiptTrainingProfiles: Array.isArray(parsed.receiptTrainingProfiles)
+            ? parsed.receiptTrainingProfiles
+            : [],
           aiSummaryCache: parsed.aiSummaryCache ?? {},
           nextId: Math.max(parsed.nextId ?? 300, 300),
         };
@@ -480,13 +495,17 @@ export default function App() {
     initialType: TransactionType;
     initialCategoryId?: number;
     initialDestWalletId?: number;
+    initialIsRecurring?: boolean;
     openScan: boolean;
-  }>({ open: false, editingTx: null, initialType: 'EXPENSE', openScan: false });
+  }>({ open: false, editingTx: null, initialType: 'EXPENSE', initialIsRecurring: false, openScan: false });
 
   const [walletFormModal, setWalletFormModal] = useState<{ open: boolean; editing: Wallet | null }>({
     open: false,
     editing: null,
   });
+  const [investmentCashModal, setInvestmentCashModal] = useState<Wallet | null>(null);
+  const [investmentCashText, setInvestmentCashText] = useState('');
+  const [brokerInfoOpen, setBrokerInfoOpen] = useState(false);
   const [reconcileTarget, setReconcileTarget] = useState<Wallet | null>(null);
   const [resetConfirmStep, setResetConfirmStep] = useState<0 | 1 | 2>(0);
   const [sampleConfirmOpen, setSampleConfirmOpen] = useState(false);
@@ -965,6 +984,166 @@ export default function App() {
     setToast({ message: `${ids.length} aturan notifikasi dihapus` });
   };
 
+  const syncSalaryRecurringRule = (
+    prev: PersistedState,
+    cycleStartDay: number,
+    preferredAmount?: number,
+    onlyIfMissing = false
+  ): PersistedState => {
+    const existingIdx = prev.recurringRules.findIndex(
+      (r) => r.note.includes('[AUTO_GAJI]') || r.title.trim().toLowerCase() === 'gaji bulanan'
+    );
+    const nextDue = computeNextSalaryDueMillis(cycleStartDay);
+    const resolvedAmount =
+      preferredAmount != null && preferredAmount > 0
+        ? preferredAmount
+        : prev.budgetSettings.manualBaseSalaryIdr > 0
+        ? prev.budgetSettings.manualBaseSalaryIdr
+        : 0;
+    const salaryCatId =
+      prev.budgetSettings.salaryCategoryId ??
+      prev.categories.find((c) => c.kind === 'INCOME' && c.name.toLowerCase().includes('gaji'))?.id ??
+      prev.categories.find((c) => c.kind === 'INCOME')?.id;
+    const defaultWalletId =
+      prev.preferences.defaultWalletId ?? prev.wallets.find((w) => !w.isArchived)?.id ?? 1;
+
+    if (existingIdx >= 0) {
+      if (onlyIfMissing) return prev;
+      const existing = prev.recurringRules[existingIdx];
+      const updated: RecurringRule = {
+        ...existing,
+        title: existing.title || 'Gaji Bulanan',
+        type: 'INCOME',
+        amountIdr: resolvedAmount > 0 ? resolvedAmount : existing.amountIdr,
+        categoryId: salaryCatId ?? existing.categoryId,
+        walletId: existing.walletId || defaultWalletId,
+        frequency: 'MONTHLY',
+        nextDueAt: nextDue,
+        note: existing.note.includes('[AUTO_GAJI]')
+          ? existing.note
+          : `${existing.note ? `${existing.note} · ` : ''}[AUTO_GAJI]`,
+        isActive: true,
+      };
+      return {
+        ...prev,
+        recurringRules: prev.recurringRules.map((r, i) => (i === existingIdx ? updated : r)),
+      };
+    }
+
+    const newRule: RecurringRule = {
+      id: prev.nextId,
+      title: 'Gaji Bulanan',
+      type: 'INCOME',
+      amountIdr: resolvedAmount,
+      interestOrFeeIdr: 0,
+      walletId: defaultWalletId,
+      categoryId: salaryCatId,
+      frequency: 'MONTHLY',
+      customIntervalValue: 1,
+      customIntervalUnit: 'MONTHS',
+      nextDueAt: nextDue,
+      note: 'Otomatis dari tanggal gajian [AUTO_GAJI]',
+      isActive: true,
+    };
+    return {
+      ...prev,
+      recurringRules: [newRule, ...prev.recurringRules],
+      nextId: prev.nextId + 1,
+    };
+  };
+
+  const autoSalarySyncedRef = useRef(false);
+  useEffect(() => {
+    if (!state.preferences.onboardingCompleted || autoSalarySyncedRef.current) return;
+    autoSalarySyncedRef.current = true;
+    const hasAutoSalary = state.recurringRules.some(
+      (r) => r.note.includes('[AUTO_GAJI]') || r.title.trim().toLowerCase() === 'gaji bulanan'
+    );
+    if (!hasAutoSalary) {
+      setState((prev) => syncSalaryRecurringRule(prev, prev.preferences.cycleStartDay, undefined, true));
+    }
+  }, [state.preferences.onboardingCompleted, state.preferences.cycleStartDay, state.recurringRules]);
+
+  const handleSaveTrip = (trip: Omit<TripPlan, 'id' | 'createdAt'>, existingId?: number) => {
+    setState((prev) => {
+      if (existingId != null) {
+        return {
+          ...prev,
+          trips: prev.trips.map((t) => (t.id === existingId ? { ...t, ...trip } : t)),
+        };
+      }
+      return {
+        ...prev,
+        trips: [{ ...trip, id: prev.nextId, createdAt: Date.now() }, ...prev.trips],
+        nextId: prev.nextId + 1,
+      };
+    });
+    setToast({ message: existingId != null ? 'Jadwal liburan diperbarui' : 'Jadwal liburan ditambahkan' });
+  };
+
+  const handleDeleteTrips = (ids: number[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setState((prev) => ({
+      ...prev,
+      trips: prev.trips.filter((t) => !idSet.has(t.id)),
+      transactions: prev.transactions.map((tx) =>
+        tx.tripId != null && idSet.has(tx.tripId) ? { ...tx, tripId: null } : tx
+      ),
+    }));
+    setToast({ message: `${ids.length} jadwal liburan dihapus` });
+  };
+
+  const handleSaveReceiptTraining = (
+    profile: Omit<ReceiptTrainingProfile, 'id' | 'sampleCount' | 'updatedAt'>
+  ) => {
+    setState((prev) => {
+      const key = profile.merchantKeyword.trim().toLowerCase();
+      if (!key) return prev;
+      const existing = prev.receiptTrainingProfiles.find(
+        (p) => p.merchantKeyword.trim().toLowerCase() === key
+      );
+      if (existing) {
+        return {
+          ...prev,
+          receiptTrainingProfiles: prev.receiptTrainingProfiles.map((p) =>
+            p.id === existing.id
+              ? {
+                  ...p,
+                  totalLabelHint: profile.totalLabelHint || p.totalLabelHint,
+                  useNextLine: profile.useNextLine,
+                  sampleText: profile.sampleText || p.sampleText,
+                  correctedAmountIdr:
+                    profile.correctedAmountIdr > 0
+                      ? profile.correctedAmountIdr
+                      : p.correctedAmountIdr,
+                  sampleCount: p.sampleCount + 1,
+                  updatedAt: Date.now(),
+                }
+              : p
+          ),
+        };
+      }
+      return {
+        ...prev,
+        receiptTrainingProfiles: [
+          { ...profile, id: prev.nextId, sampleCount: 1, updatedAt: Date.now() },
+          ...prev.receiptTrainingProfiles,
+        ],
+        nextId: prev.nextId + 1,
+      };
+    });
+    setToast({ message: `Pola struk "${profile.merchantKeyword}" berhasil dilatih` });
+  };
+
+  const handleDeleteReceiptTraining = (id: number) => {
+    setState((prev) => ({
+      ...prev,
+      receiptTrainingProfiles: prev.receiptTrainingProfiles.filter((p) => p.id !== id),
+    }));
+    setToast({ message: 'Data latih struk dihapus' });
+  };
+
   const handleRunDueRecurring = () => {
     const now = Date.now();
     let createdCount = 0;
@@ -975,6 +1154,7 @@ export default function App() {
       let nextId = prev.nextId;
       const updatedRules = prev.recurringRules.map((rule) => {
         if (!rule.isActive || rule.nextDueAt > now) return rule;
+        if (rule.amountIdr <= 0) return rule;
         let nextDue = rule.nextDueAt;
         let guard = 0;
         while (nextDue <= now && guard < 12) {
@@ -1421,10 +1601,12 @@ export default function App() {
       ? 'Kelola Kategori & Subkategori'
       : activeDrawerRoute === 'recurring_goals'
       ? 'Tagihan Berulang & Target Tabungan'
+      : activeDrawerRoute === 'trips'
+      ? 'Pengeluaran Liburan'
       : activeDrawerRoute === 'debts'
       ? 'Buku Utang & Piutang'
       : activeDrawerRoute === 'catalog'
-      ? 'Katalog Barcode Produk'
+      ? 'Katalog Barcode & Latih Struk'
       : activeDrawerRoute === 'notifications'
       ? 'Otomatisasi & Parser Notifikasi'
       : activeDrawerRoute === 'import_export'
@@ -1981,6 +2163,72 @@ export default function App() {
               ))}
             </div>
 
+            {(() => {
+              const totalExpense = filteredTransactions
+                .filter((t) => t.type === 'EXPENSE')
+                .reduce((acc, t) => acc + t.amountIdr + t.interestOrFeeIdr, 0);
+              const totalIncome = filteredTransactions
+                .filter((t) => t.type === 'INCOME')
+                .reduce((acc, t) => acc + t.amountIdr, 0);
+              const showOnlyExpense = filterTypes.length === 1 && filterTypes[0] === 'EXPENSE';
+              const showOnlyIncome = filterTypes.length === 1 && filterTypes[0] === 'INCOME';
+              return (
+                <div className={`grid gap-3 ${showOnlyExpense || showOnlyIncome ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
+                  {!showOnlyExpense && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
+                          Total Pemasukan
+                        </p>
+                        <p className="text-xs text-slate-600">{DATE_PRESET_LABELS[datePreset]}</p>
+                      </div>
+                      <p className="text-base sm:text-lg font-bold font-mono-num text-[#16A34A]">
+                        {maskRupiah(totalIncome)}
+                      </p>
+                    </div>
+                  )}
+                  {!showOnlyIncome && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50/70 px-4 py-3 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-800">
+                          Total Pengeluaran
+                        </p>
+                        <p className="text-xs text-slate-600">{DATE_PRESET_LABELS[datePreset]}</p>
+                      </div>
+                      <p className="text-base sm:text-lg font-bold font-mono-num text-[#DC2626]">
+                        {maskRupiah(totalExpense)}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {txSubTab === 'drafts' && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-emerald-900">Cek Notifikasi Terbaru</p>
+                  <p className="text-[11px] text-slate-600">
+                    Pindai ulang antrean notifikasi aktif agar transaksi tidak telat masuk ke Antrean Draft.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const msg =
+                      draftTransactions.length > 0
+                        ? `Antrean disegarkan · ${draftTransactions.length} draft menunggu konfirmasi. (Pemindaian bilah notifikasi perangkat aktif penuh di APK Android).`
+                        : 'Antrean disegarkan · Tidak ada draft baru. Pemindaian bilah notifikasi perangkat aktif penuh di APK Android.';
+                    setToast({ message: msg });
+                  }}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                >
+                  <RefreshIcon />
+                  <span>Refresh Notif</span>
+                </button>
+              </div>
+            )}
+
             {filteredTransactions.length === 0 ? (
               <div className="py-8 text-center space-y-2">
                 <p className="text-sm text-slate-500">Tidak ada transaksi pada rentang filter ini.</p>
@@ -2132,6 +2380,48 @@ export default function App() {
               </div>
             )}
 
+            {(() => {
+              const investmentWallets = activeWallets.filter((w) => w.type === 'INVESTMENT');
+              if (investmentWallets.length === 0) return null;
+              const totalAssets = investmentWallets.reduce((acc, w) => acc + w.balanceIdr, 0);
+              const totalCash = investmentWallets.reduce((acc, w) => acc + (w.cashBalanceIdr ?? 0), 0);
+              return (
+                <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">Investasi &amp; Kas (RDN)</h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Pisahkan nilai aset investasi dengan saldo kas siap beli (RDN) di tiap aplikasi.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBrokerInfoOpen(true)}
+                      className="min-h-[38px] px-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 transition-colors"
+                    >
+                      Hubungkan Bibit / Bareksa
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3">
+                      <p className="text-[11px] font-semibold text-slate-500 uppercase">Nilai Aset</p>
+                      <p className="text-base font-bold font-mono-num text-slate-900 mt-0.5">{maskRupiah(totalAssets)}</p>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 px-4 py-3">
+                      <p className="text-[11px] font-semibold text-emerald-800 uppercase">Kas / RDN</p>
+                      <p className="text-base font-bold font-mono-num text-emerald-900 mt-0.5">{maskRupiah(totalCash)}</p>
+                    </div>
+                    <div className="rounded-xl bg-slate-900 px-4 py-3">
+                      <p className="text-[11px] font-semibold text-slate-300 uppercase">Total Portofolio</p>
+                      <p className="text-base font-bold font-mono-num text-white mt-0.5">
+                        {maskRupiah(totalAssets + totalCash)}
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              );
+            })()}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {activeWallets.map((wallet) => {
                 const isSelected = activeSelectedWalletIds.includes(wallet.id);
@@ -2146,12 +2436,27 @@ export default function App() {
                     key={wallet.id}
                     wallet={wallet}
                     formattedBalance={maskRupiah(wallet.balanceIdr)}
+                    formattedCashBalance={
+                      wallet.type === 'INVESTMENT' ? maskRupiah(wallet.cashBalanceIdr ?? 0) : undefined
+                    }
                     isSelectionMode={isWalletSelectionMode}
                     isSelected={isSelected}
                     onLongPress={toggleWallet}
                     onToggleSelect={toggleWallet}
                     onEdit={() => setWalletFormModal({ open: true, editing: wallet })}
                     onReconcile={() => setReconcileTarget(wallet)}
+                    onEditCash={
+                      wallet.type === 'INVESTMENT'
+                        ? () => {
+                            setInvestmentCashModal(wallet);
+                            setInvestmentCashText(
+                              wallet.cashBalanceIdr && wallet.cashBalanceIdr > 0
+                                ? String(wallet.cashBalanceIdr)
+                                : ''
+                            );
+                          }
+                        : undefined
+                    }
                   />
                 );
               })}
@@ -2195,8 +2500,15 @@ export default function App() {
                 wallets={activeWallets}
                 hideBalances={state.preferences.hideBalances}
                 onSaveSettings={(nextBudgetSettings) => {
-                  setState((p) => ({ ...p, budgetSettings: nextBudgetSettings }));
-                  setToast({ message: 'Pengaturan anggaran disimpan' });
+                  setState((p) => {
+                    const updated = { ...p, budgetSettings: nextBudgetSettings };
+                    return syncSalaryRecurringRule(
+                      updated,
+                      updated.preferences.cycleStartDay,
+                      nextBudgetSettings.manualBaseSalaryIdr
+                    );
+                  });
+                  setToast({ message: 'Pengaturan anggaran & jadwal gaji disimpan' });
                 }}
                 onResetManualNow={() => {
                   const maxTxId = state.transactions.reduce((m, t) => Math.max(m, t.id), 0);
@@ -2252,7 +2564,13 @@ export default function App() {
                 onDeleteRules={handleDeleteRecurringRules}
                 onRunDueRecurring={handleRunDueRecurring}
                 onOpenNewRecurringTx={() =>
-                  setModalConfig({ open: true, editingTx: null, initialType: 'EXPENSE', openScan: false })
+                  setModalConfig({
+                    open: true,
+                    editingTx: null,
+                    initialType: 'EXPENSE',
+                    initialIsRecurring: true,
+                    openScan: false,
+                  })
                 }
                 onAddGoal={(goal) => {
                   setState((p) => ({
@@ -2332,7 +2650,13 @@ export default function App() {
                 onDeleteRules={handleDeleteRecurringRules}
                 onRunDueRecurring={handleRunDueRecurring}
                 onOpenNewRecurringTx={() =>
-                  setModalConfig({ open: true, editingTx: null, initialType: 'EXPENSE', openScan: false })
+                  setModalConfig({
+                    open: true,
+                    editingTx: null,
+                    initialType: 'EXPENSE',
+                    initialIsRecurring: true,
+                    openScan: false,
+                  })
                 }
                 onAddGoal={(goal) => {
                   setState((p) => ({
@@ -2361,6 +2685,17 @@ export default function App() {
                   }))
                 }
                 onDeleteGoals={handleDeleteSavingsGoals}
+              />
+            )}
+
+            {activeDrawerRoute === 'trips' && (
+              <TripsSection
+                trips={state.trips}
+                transactions={postedTransactions}
+                categories={state.categories}
+                hideBalances={state.preferences.hideBalances}
+                onSaveTrip={handleSaveTrip}
+                onDeleteTrips={handleDeleteTrips}
               />
             )}
 
@@ -2448,6 +2783,9 @@ export default function App() {
             {activeDrawerRoute === 'catalog' && (
               <ProductCatalogSection
                 items={state.productCatalog}
+                trainingProfiles={state.receiptTrainingProfiles}
+                onSaveTrainingProfile={handleSaveReceiptTraining}
+                onDeleteTrainingProfile={handleDeleteReceiptTraining}
                 onAddProduct={(item) => {
                   setState((p) => ({
                     ...p,
@@ -2493,6 +2831,12 @@ export default function App() {
                   }))
                 }
                 onDeleteRules={handleDeleteNotificationRules}
+                onRefreshNotifications={() => {
+                  const enabledCount = state.notificationRules.filter((r) => r.isEnabled).length;
+                  const msg = `Disegarkan · ${enabledCount} aturan aktif & ${draftTransactions.length} draft menunggu konfirmasi. Pemindaian langsung bilah notifikasi perangkat berjalan otomatis & on-demand di APK Android.`;
+                  setToast({ message: 'Status antrean notifikasi disegarkan' });
+                  return msg;
+                }}
                 onCreateDraftFromTest={(amountIdr, note, walletId, direction) => {
                   setState((p) => ({
                     ...p,
@@ -2784,11 +3128,22 @@ export default function App() {
                   preferences={state.preferences}
                   wallets={state.wallets}
                   onUpdatePreferences={(patch) => {
-                    setState((p) => ({
-                      ...p,
-                      preferences: { ...p.preferences, ...patch },
-                    }));
-                    setToast({ message: 'Pengaturan disimpan' });
+                    setState((p) => {
+                      const next = {
+                        ...p,
+                        preferences: { ...p.preferences, ...patch },
+                      };
+                      if (patch.cycleStartDay != null) {
+                        return syncSalaryRecurringRule(next, patch.cycleStartDay);
+                      }
+                      return next;
+                    });
+                    setToast({
+                      message:
+                        patch.cycleStartDay != null
+                          ? 'Pengaturan disimpan & jadwal gaji bulanan diperbarui'
+                          : 'Pengaturan disimpan',
+                    });
                   }}
                   onRefreshAiSummaryNow={() => {
                     const monthWindow = resolveAiPeriodWindow('MONTH');
@@ -3275,13 +3630,130 @@ export default function App() {
           initialType={modalConfig.initialType}
           initialCategoryId={modalConfig.initialCategoryId}
           initialDestWalletId={modalConfig.initialDestWalletId}
+          initialIsRecurring={modalConfig.initialIsRecurring}
           openScanOnStart={modalConfig.openScan}
-          onClose={() => setModalConfig({ open: false, editingTx: null, initialType: 'EXPENSE', openScan: false })}
+          trips={state.trips}
+          trainingProfiles={state.receiptTrainingProfiles}
+          onSaveReceiptTraining={handleSaveReceiptTraining}
+          onClose={() =>
+            setModalConfig({
+              open: false,
+              editingTx: null,
+              initialType: 'EXPENSE',
+              initialIsRecurring: false,
+              openScan: false,
+            })
+          }
           onCreateCategory={handleCreateCategory}
           onUpdateCategory={handleUpdateCategory}
           onDeleteCategory={handleDeleteCategory}
           onSave={handleSaveTransaction}
         />
+      )}
+
+      {investmentCashModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const amt = Number(investmentCashText.replace(/\D/g, '') || 0);
+              setState((prev) => ({
+                ...prev,
+                wallets: prev.wallets.map((w) =>
+                  w.id === investmentCashModal.id ? { ...w, cashBalanceIdr: amt } : w
+                ),
+              }));
+              setInvestmentCashModal(null);
+              setToast({ message: `Kas/RDN ${investmentCashModal.name} diperbarui` });
+            }}
+            className="animate-saku-sheet bg-white rounded-2xl max-w-md w-full p-5 space-y-4"
+          >
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Atur Kas / RDN — {investmentCashModal.name}
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Masukkan saldo kas mengendap / RDN yang belum dibelikan reksa dana atau saham.
+              </p>
+            </div>
+            <RupiahInput
+              value={investmentCashText}
+              onChange={setInvestmentCashText}
+              ariaLabel="Nominal kas RDN"
+              placeholder="Contoh: 250000"
+              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 text-sm font-mono-num"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setInvestmentCashModal(null)}
+                className="min-h-[42px] px-4 rounded-xl border border-slate-200 text-sm"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="min-h-[42px] px-4 rounded-xl bg-emerald-700 text-white text-sm font-semibold"
+              >
+                Simpan Kas
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {brokerInfoOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="animate-saku-sheet bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Skema Koneksi Bibit &amp; Bareksa</h3>
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Saat ini Bibit dan Bareksa belum menyediakan API publik pribadi untuk aplikasi pihak ketiga
+              karena alasan keamanan akun dan regulasi OJK. Agar DompetKu tetap aman 100% offline tanpa
+              meminta kata sandi/PIN Anda, ada 3 cara realistis yang didukung:
+            </p>
+            <div className="space-y-2.5 text-xs sm:text-sm text-slate-700">
+              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3">
+                <p className="font-semibold text-emerald-900">1. Parser Notifikasi &amp; Email (Otomatis)</p>
+                <p className="text-slate-600 mt-0.5">
+                  Aktifkan centang Bibit, Bareksa, dan Gmail di menu Otomatisasi &amp; Parser Notifikasi
+                  agar transaksi beli/jual/dividen langsung masuk sebagai draf.
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <p className="font-semibold text-slate-900">2. Pisahkan Nilai Aset &amp; Kas / RDN</p>
+                <p className="text-slate-600 mt-0.5">
+                  Perbarui nilai aset berkala lewat tombol Sesuaikan dan saldo dana mengendap lewat tombol Atur Kas.
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <p className="font-semibold text-slate-900">3. Impor e-Statement CSV / Excel</p>
+                <p className="text-slate-600 mt-0.5">
+                  Unduh mutasi bulanan dari Bibit/Bareksa lalu impor melalui menu Import &amp; Export Data.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setBrokerInfoOpen(false);
+                  setActiveDrawerRoute('notifications');
+                  setActiveTab('drawer');
+                }}
+                className="min-h-[42px] px-4 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs sm:text-sm font-semibold"
+              >
+                Buka Otomatisasi Notifikasi
+              </button>
+              <button
+                type="button"
+                onClick={() => setBrokerInfoOpen(false)}
+                className="min-h-[42px] px-4 rounded-xl bg-emerald-700 text-white text-xs sm:text-sm font-semibold"
+              >
+                Mengerti
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {walletFormModal.open && (
@@ -3564,21 +4036,25 @@ const TransactionItemRow: React.FC<{
 const WalletCardItem: React.FC<{
   wallet: Wallet;
   formattedBalance: string;
+  formattedCashBalance?: string;
   isSelectionMode: boolean;
   isSelected: boolean;
   onLongPress: () => void;
   onToggleSelect: () => void;
   onEdit: () => void;
   onReconcile: () => void;
+  onEditCash?: () => void;
 }> = ({
   wallet,
   formattedBalance,
+  formattedCashBalance,
   isSelectionMode,
   isSelected,
   onLongPress,
   onToggleSelect,
   onEdit,
   onReconcile,
+  onEditCash,
 }) => {
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
@@ -3662,6 +4138,11 @@ const WalletCardItem: React.FC<{
           <p className="text-xl font-bold font-mono-num text-slate-900 pt-1">
             {formattedBalance}
           </p>
+          {formattedCashBalance !== undefined && (
+            <p className="text-xs font-mono-num font-semibold text-emerald-700 pt-0.5">
+              Kas / RDN: {formattedCashBalance}
+            </p>
+          )}
         </div>
       </div>
 
@@ -3681,31 +4162,46 @@ const WalletCardItem: React.FC<{
           </span>
         </span>
       ) : (
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onEdit();
-            }}
-            aria-label={`Ubah ${wallet.name}`}
-            className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
-          >
-            <EditOutlineIcon />
-          </button>
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onReconcile();
-            }}
-            className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
-          >
-            <TuneIcon />
-            <span>Sesuaikan</span>
-          </button>
+        <div className="flex flex-col items-end gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit();
+              }}
+              aria-label={`Ubah ${wallet.name}`}
+              className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 flex items-center justify-center"
+            >
+              <EditOutlineIcon />
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onReconcile();
+              }}
+              className="min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
+            >
+              <TuneIcon />
+              <span>Sesuaikan</span>
+            </button>
+          </div>
+          {onEditCash && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEditCash();
+              }}
+              className="min-h-[34px] px-3 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800"
+            >
+              Atur Kas / RDN
+            </button>
+          )}
         </div>
       )}
     </div>

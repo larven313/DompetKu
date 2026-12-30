@@ -1,9 +1,13 @@
 package com.sakulokal.app.service
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationManagerCompat
 import androidx.room.withTransaction
 import com.sakulokal.app.data.local.SakuLokalDatabase
 import com.sakulokal.app.data.local.entity.NotificationLogEntity
@@ -21,10 +25,25 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+
+data class NotificationScanSummary(
+    val scannedCount: Int,
+    val newlyProcessedCount: Int,
+    val skippedAlreadyLoggedCount: Int,
+    val permissionGranted: Boolean,
+    val serviceConnected: Boolean,
+    val rebindRequested: Boolean,
+    val message: String
+)
 
 data class NotificationParsePreview(
     val matchedRuleName: String,
@@ -272,137 +291,302 @@ class FinanceNotificationListenerService : NotificationListenerService() {
     lateinit var database: SakuLokalDatabase
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val processMutex = Mutex()
+    private val recentTextTimestamps = ConcurrentHashMap<String, Long>()
+
+    private enum class ProcessOutcome {
+        RECORDED_OR_DRAFT,
+        ALREADY_LOGGED,
+        IGNORED_OR_NO_MATCH
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        activeInstance = this
+        serviceScope.launch {
+            runCatching { scanAllActiveNotificationsInternal() }
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        requestRebindIfNeeded(applicationContext)
+        super.onListenerDisconnected()
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        val pkg = sbn.packageName ?: return
-        if (pkg == packageName) return
-
-        val extras = sbn.notification?.extras ?: return
-        val (title, body) = extractNotificationText(extras)
-        if (title.isBlank() && body.isBlank()) return
-
         serviceScope.launch {
-            runCatching {
-                val automationDao = database.automationDao()
-                val walletDao = database.walletDao()
-                val transactionDao = database.transactionDao()
-                val prefDao = database.preferenceDao()
-
-                val allRules = automationDao.observeNotificationRules().first()
-                val enabledPackageRules = allRules.filter {
-                    it.isEnabled && NotificationRegexEvaluator.packageMatchesRule(it.packageName, pkg)
-                }
-                val packageInAnyRule = allRules.any { NotificationRegexEvaluator.packageMatchesRule(it.packageName, pkg) }
-                if (!packageInAnyRule) return@runCatching
-
-                val now = System.currentTimeMillis()
-                val contentHash = sha256("$pkg|$title|$body")
-                if (automationDao.countRecentDuplicateLogs(contentHash, now - 120_000L) > 0) {
-                    return@runCatching
-                }
-
-                val activeWallets = walletDao.getAllWallets().filter { !it.isArchived }
-                val defaultPrefWalletId = prefDao.getPreferences()?.defaultWalletId
-
-                var matched = false
-                var sawEmailPromoSkip = false
-
-                for (ruleEntity in enabledPackageRules) {
-                    val rule = ruleEntity.toDomain()
-                    when (val evalResult = NotificationRegexEvaluator.evaluateIncoming(rule, pkg, title, body)) {
-                        is IncomingRuleMatchResult.Matched -> {
-                            val preview = evalResult.preview
-                            val walletId = resolveTargetWalletId(
-                                rule = rule,
-                                notificationTitle = title,
-                                activeWallets = activeWallets,
-                                prefDefaultWalletId = defaultPrefWalletId
-                            ) ?: return@runCatching
-
-                            val isDraft = rule.mode == NotificationMode.DRAFT_QUEUE
-                            val txId = database.withTransaction {
-                                val txEntity = TransactionEntity(
-                                    type = preview.direction,
-                                    amountIdr = preview.amountIdr,
-                                    interestOrFeeIdr = preview.feeIdr,
-                                    sourceWalletId = walletId,
-                                    categoryId = rule.defaultCategoryId,
-                                    occurredAt = sbn.postTime.takeIf { it > 0L } ?: now,
-                                    merchantName = preview.merchant,
-                                    note = buildString {
-                                        if (title.isNotBlank()) append(title.take(40)).append(": ")
-                                        append(body.replace('\n', ' '))
-                                    }.take(120),
-                                    inputSource = InputSource.NOTIFICATION,
-                                    isDraft = isDraft,
-                                    isVerified = !isDraft,
-                                    createdAt = now,
-                                    updatedAt = now
-                                )
-                                val insertedId = transactionDao.insert(txEntity)
-                                if (!isDraft) {
-                                    AccountingRules.calculateWalletDeltas(txEntity.copy(id = insertedId).toDomain()).forEach { delta ->
-                                        walletDao.adjustBalance(delta.walletId, delta.deltaIdr, now)
-                                    }
-                                }
-                                automationDao.insertNotificationLog(
-                                    NotificationLogEntity(
-                                        packageName = pkg,
-                                        title = title.take(120),
-                                        content = body.take(240),
-                                        contentHash = contentHash,
-                                        parsedAmountIdr = preview.amountIdr,
-                                        parsedDirection = preview.direction,
-                                        matchedTransactionId = insertedId,
-                                        status = if (isDraft) "DRAFT_CREATED" else "AUTO_RECORDED",
-                                        receivedAt = now
-                                    )
-                                )
-                                automationDao.trimNotificationLogs()
-                                insertedId
-                            }
-                            if (txId > 0L) {
-                                matched = true
-                                break
-                            }
-                        }
-
-                        is IncomingRuleMatchResult.Skipped -> {
-                            if (evalResult.reason == NotificationSkipReason.EMAIL_PROMO_FILTERED) {
-                                sawEmailPromoSkip = true
-                            }
-                        }
-                    }
-                }
-
-                if (!matched) {
-                    val shouldLogDiagnostic = !NotificationRegexEvaluator.isEmailPackage(pkg) ||
-                        NotificationRegexEvaluator.isFinanceRelatedEmailOrAlert(title, body)
-                    if (shouldLogDiagnostic) {
-                        automationDao.insertNotificationLog(
-                            NotificationLogEntity(
-                                packageName = pkg,
-                                title = title.take(120),
-                                content = body.take(240),
-                                contentHash = contentHash,
-                                parsedAmountIdr = null,
-                                parsedDirection = null,
-                                matchedTransactionId = null,
-                                status = if (sawEmailPromoSkip) "SKIPPED_PROMO" else "SKIPPED_NO_MATCH",
-                                receivedAt = now
-                            )
-                        )
-                        automationDao.trimNotificationLogs()
-                    }
-                }
-            }
+            runCatching { processStatusBarNotification(sbn, fromActiveScan = false) }
         }
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private suspend fun scanAllActiveNotificationsInternal(): NotificationScanSummary {
+        val currentList = runCatching { activeNotifications?.toList().orEmpty() }
+            .getOrElse {
+                return NotificationScanSummary(
+                    scannedCount = 0,
+                    newlyProcessedCount = 0,
+                    skippedAlreadyLoggedCount = 0,
+                    permissionGranted = isNotificationAccessGranted(applicationContext),
+                    serviceConnected = true,
+                    rebindRequested = false,
+                    message = "Gagal membaca notifikasi aktif. Pastikan Akses Notifikasi tetap diizinkan."
+                )
+            }
+            .sortedBy { it.postTime }
+
+        var newlyAdded = 0
+        var alreadyLogged = 0
+        for (sbn in currentList) {
+            when (runCatching { processStatusBarNotification(sbn, fromActiveScan = true) }.getOrDefault(ProcessOutcome.IGNORED_OR_NO_MATCH)) {
+                ProcessOutcome.RECORDED_OR_DRAFT -> newlyAdded += 1
+                ProcessOutcome.ALREADY_LOGGED -> alreadyLogged += 1
+                ProcessOutcome.IGNORED_OR_NO_MATCH -> Unit
+            }
+        }
+
+        val summaryMessage = when {
+            newlyAdded > 0 -> "Dipindai ${currentList.size} notifikasi aktif · $newlyAdded transaksi baru masuk."
+            currentList.isEmpty() -> "Tidak ada notifikasi aktif di bilah notifikasi saat ini."
+            else -> "Dipindai ${currentList.size} notifikasi aktif · Tidak ada transaksi baru yang belum tercatat."
+        }
+        return NotificationScanSummary(
+            scannedCount = currentList.size,
+            newlyProcessedCount = newlyAdded,
+            skippedAlreadyLoggedCount = alreadyLogged,
+            permissionGranted = true,
+            serviceConnected = true,
+            rebindRequested = false,
+            message = summaryMessage
+        )
+    }
+
+    private suspend fun processStatusBarNotification(
+        sbn: StatusBarNotification,
+        fromActiveScan: Boolean
+    ): ProcessOutcome {
+        val pkg = sbn.packageName ?: return ProcessOutcome.IGNORED_OR_NO_MATCH
+        if (pkg == packageName) return ProcessOutcome.IGNORED_OR_NO_MATCH
+
+        val extras = sbn.notification?.extras ?: return ProcessOutcome.IGNORED_OR_NO_MATCH
+        val (title, body) = extractNotificationText(extras)
+        if (title.isBlank() && body.isBlank()) return ProcessOutcome.IGNORED_OR_NO_MATCH
+
+        return processMutex.withLock {
+            val automationDao = database.automationDao()
+            val walletDao = database.walletDao()
+            val transactionDao = database.transactionDao()
+            val prefDao = database.preferenceDao()
+
+            val allRules = automationDao.observeNotificationRules().first()
+            val enabledPackageRules = allRules.filter {
+                it.isEnabled && NotificationRegexEvaluator.packageMatchesRule(it.packageName, pkg)
+            }
+            val packageInAnyRule = allRules.any { NotificationRegexEvaluator.packageMatchesRule(it.packageName, pkg) }
+            if (!packageInAnyRule) return@withLock ProcessOutcome.IGNORED_OR_NO_MATCH
+
+            val now = System.currentTimeMillis()
+            val postTime = sbn.postTime.takeIf { it > 0L } ?: 0L
+            val contentHash = if (postTime > 0L) {
+                sha256("$pkg|$title|$body|$postTime")
+            } else {
+                sha256("$pkg|$title|$body")
+            }
+
+            // Dedup permanen berbasis postTime untuk notifikasi yang sama saat refresh berulang
+            val dedupSince = if (postTime > 0L) 0L else now - 120_000L
+            if (automationDao.countRecentDuplicateLogs(contentHash, dedupSince) > 0) {
+                return@withLock ProcessOutcome.ALREADY_LOGGED
+            }
+
+            // Dedup jangka pendek (2 menit) untuk re-post identik dari OS saat live event
+            val textOnlyKey = "$pkg|$title|$body"
+            if (!fromActiveScan) {
+                val lastSeen = recentTextTimestamps[textOnlyKey]
+                if (lastSeen != null && (now - lastSeen) < 120_000L) {
+                    return@withLock ProcessOutcome.ALREADY_LOGGED
+                }
+            }
+            recentTextTimestamps[textOnlyKey] = now
+            if (recentTextTimestamps.size > 150) {
+                val cutoff = now - 300_000L
+                recentTextTimestamps.entries.removeIf { it.value < cutoff }
+            }
+
+            val activeWallets = walletDao.getAllWallets().filter { !it.isArchived }
+            val defaultPrefWalletId = prefDao.getPreferences()?.defaultWalletId
+
+            var matched = false
+            var sawEmailPromoSkip = false
+
+            for (ruleEntity in enabledPackageRules) {
+                val rule = ruleEntity.toDomain()
+                when (val evalResult = NotificationRegexEvaluator.evaluateIncoming(rule, pkg, title, body)) {
+                    is IncomingRuleMatchResult.Matched -> {
+                        val preview = evalResult.preview
+                        val walletId = resolveTargetWalletId(
+                            rule = rule,
+                            notificationTitle = title,
+                            activeWallets = activeWallets,
+                            prefDefaultWalletId = defaultPrefWalletId
+                        ) ?: return@withLock ProcessOutcome.IGNORED_OR_NO_MATCH
+
+                        val isDraft = rule.mode == NotificationMode.DRAFT_QUEUE
+                        val txId = database.withTransaction {
+                            val txEntity = TransactionEntity(
+                                type = preview.direction,
+                                amountIdr = preview.amountIdr,
+                                interestOrFeeIdr = preview.feeIdr,
+                                sourceWalletId = walletId,
+                                categoryId = rule.defaultCategoryId,
+                                occurredAt = postTime.takeIf { it > 0L } ?: now,
+                                merchantName = preview.merchant,
+                                note = buildString {
+                                    if (title.isNotBlank()) append(title.take(40)).append(": ")
+                                    append(body.replace('\n', ' '))
+                                }.take(120),
+                                inputSource = InputSource.NOTIFICATION,
+                                isDraft = isDraft,
+                                isVerified = !isDraft,
+                                createdAt = now,
+                                updatedAt = now
+                            )
+                            val insertedId = transactionDao.insert(txEntity)
+                            if (!isDraft) {
+                                AccountingRules.calculateWalletDeltas(txEntity.copy(id = insertedId).toDomain()).forEach { delta ->
+                                    walletDao.adjustBalance(delta.walletId, delta.deltaIdr, now)
+                                }
+                            }
+                            automationDao.insertNotificationLog(
+                                NotificationLogEntity(
+                                    packageName = pkg,
+                                    title = title.take(120),
+                                    content = body.take(240),
+                                    contentHash = contentHash,
+                                    parsedAmountIdr = preview.amountIdr,
+                                    parsedDirection = preview.direction,
+                                    matchedTransactionId = insertedId,
+                                    status = if (isDraft) "DRAFT_CREATED" else "AUTO_RECORDED",
+                                    receivedAt = now
+                                )
+                            )
+                            automationDao.trimNotificationLogs()
+                            insertedId
+                        }
+                        if (txId > 0L) {
+                            matched = true
+                            break
+                        }
+                    }
+
+                    is IncomingRuleMatchResult.Skipped -> {
+                        if (evalResult.reason == NotificationSkipReason.EMAIL_PROMO_FILTERED) {
+                            sawEmailPromoSkip = true
+                        }
+                    }
+                }
+            }
+
+            if (matched) {
+                return@withLock ProcessOutcome.RECORDED_OR_DRAFT
+            }
+
+            val shouldLogDiagnostic = !NotificationRegexEvaluator.isEmailPackage(pkg) ||
+                NotificationRegexEvaluator.isFinanceRelatedEmailOrAlert(title, body)
+            if (shouldLogDiagnostic) {
+                automationDao.insertNotificationLog(
+                    NotificationLogEntity(
+                        packageName = pkg,
+                        title = title.take(120),
+                        content = body.take(240),
+                        contentHash = contentHash,
+                        parsedAmountIdr = null,
+                        parsedDirection = null,
+                        matchedTransactionId = null,
+                        status = if (sawEmailPromoSkip) "SKIPPED_PROMO" else "SKIPPED_NO_MATCH",
+                        receivedAt = now
+                    )
+                )
+                automationDao.trimNotificationLogs()
+            }
+            return@withLock ProcessOutcome.IGNORED_OR_NO_MATCH
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var activeInstance: FinanceNotificationListenerService? = null
+
+        fun isServiceConnected(): Boolean = activeInstance != null
+
+        fun isNotificationAccessGranted(context: Context): Boolean = runCatching {
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        }.getOrDefault(false)
+
+        fun requestRebindIfNeeded(context: Context): Boolean {
+            if (!isNotificationAccessGranted(context)) return false
+            if (activeInstance != null) return false
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                runCatching {
+                    requestRebind(ComponentName(context, FinanceNotificationListenerService::class.java))
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+        }
+
+        suspend fun scanActiveNotificationsNow(context: Context): NotificationScanSummary =
+            withContext(Dispatchers.IO) {
+                val appContext = context.applicationContext
+                if (!isNotificationAccessGranted(appContext)) {
+                    return@withContext NotificationScanSummary(
+                        scannedCount = 0,
+                        newlyProcessedCount = 0,
+                        skippedAlreadyLoggedCount = 0,
+                        permissionGranted = false,
+                        serviceConnected = false,
+                        rebindRequested = false,
+                        message = "Akses Notifikasi belum aktif. Aktifkan DompetKu di Pengaturan Akses Notifikasi."
+                    )
+                }
+
+                var service = activeInstance
+                var requestedRebind = false
+                if (service == null) {
+                    requestedRebind = requestRebindIfNeeded(appContext)
+                    repeat(10) {
+                        if (activeInstance != null) return@repeat
+                        delay(250L)
+                    }
+                    service = activeInstance
+                }
+
+                if (service == null) {
+                    return@withContext NotificationScanSummary(
+                        scannedCount = 0,
+                        newlyProcessedCount = 0,
+                        skippedAlreadyLoggedCount = 0,
+                        permissionGranted = true,
+                        serviceConnected = false,
+                        rebindRequested = requestedRebind,
+                        message = "Pendengar notifikasi sedang dihubungkan ulang oleh sistem. Coba tekan Refresh lagi sebentar lagi (pastikan Baterai: Tanpa pembatasan)."
+                    )
+                }
+
+                service.scanAllActiveNotificationsInternal()
+            }
     }
 
     private fun extractNotificationText(extras: Bundle): Pair<String, String> {

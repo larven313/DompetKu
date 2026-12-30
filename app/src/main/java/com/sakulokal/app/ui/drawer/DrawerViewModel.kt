@@ -11,8 +11,10 @@ import com.sakulokal.app.domain.model.DebtItem
 import com.sakulokal.app.domain.model.NotificationLogItem
 import com.sakulokal.app.domain.model.NotificationRuleItem
 import com.sakulokal.app.domain.model.ProductCatalogItem
+import com.sakulokal.app.domain.model.ReceiptTrainingProfile
 import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.SavingsGoalItem
+import com.sakulokal.app.domain.model.TripPlan
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.repository.FinanceRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -55,6 +57,9 @@ data class DrawerUiState(
     val productCatalog: List<ProductCatalogItem> = emptyList(),
     val notificationRules: List<NotificationRuleItem> = emptyList(),
     val notificationLogs: List<NotificationLogItem> = emptyList(),
+    val trips: List<TripPlan> = emptyList(),
+    val tripLinks: Map<Long, Long> = emptyMap(),
+    val receiptTrainingProfiles: List<ReceiptTrainingProfile> = emptyList(),
     val aiConfig: AiConfigState = AiConfigState(),
     val statusMessage: String? = null
 )
@@ -72,6 +77,9 @@ private data class DrawerExtraBundle(
     val productCatalog: List<ProductCatalogItem>,
     val notificationRules: List<NotificationRuleItem>,
     val notificationLogs: List<NotificationLogItem>,
+    val trips: List<TripPlan>,
+    val tripLinks: Map<Long, Long>,
+    val receiptTrainingProfiles: List<ReceiptTrainingProfile>,
     val aiConfig: AiConfigState,
     val statusMessage: String?
 )
@@ -94,6 +102,14 @@ class DrawerViewModel @Inject constructor(
         DrawerBaseBundle(prefs, wallets, categories, recurring, goals)
     }
 
+    private val tripAndTrainingFlow = combine(
+        repository.observeTrips(),
+        repository.observeTripLinks(),
+        repository.observeReceiptTrainingProfiles()
+    ) { trips, links, profiles ->
+        Triple(trips, links, profiles)
+    }
+
     private val extraFlow = combine(
         combine(
             repository.observeDebts(),
@@ -103,14 +119,18 @@ class DrawerViewModel @Inject constructor(
         ) { debts, catalog, rules, logs ->
             Triple(debts, catalog, rules to logs)
         },
+        tripAndTrainingFlow,
         aiConfigStorage.configState,
         statusMessage
-    ) { firstPart, aiConfig, msg ->
+    ) { firstPart, tripBundle, aiConfig, msg ->
         DrawerExtraBundle(
             debts = firstPart.first,
             productCatalog = firstPart.second,
             notificationRules = firstPart.third.first,
             notificationLogs = firstPart.third.second,
+            trips = tripBundle.first,
+            tripLinks = tripBundle.second,
+            receiptTrainingProfiles = tripBundle.third,
             aiConfig = aiConfig,
             statusMessage = msg
         )
@@ -127,6 +147,9 @@ class DrawerViewModel @Inject constructor(
             productCatalog = extra.productCatalog,
             notificationRules = extra.notificationRules,
             notificationLogs = extra.notificationLogs,
+            trips = extra.trips,
+            tripLinks = extra.tripLinks,
+            receiptTrainingProfiles = extra.receiptTrainingProfiles,
             aiConfig = extra.aiConfig,
             statusMessage = extra.statusMessage
         )
@@ -277,6 +300,44 @@ class DrawerViewModel @Inject constructor(
         viewModelScope.launch {
             repository.clearNotificationLogs()
             statusMessage.value = "Riwayat deteksi notifikasi dibersihkan"
+        }
+    }
+
+    // Pengeluaran Liburan
+    fun saveTrip(trip: TripPlan) {
+        viewModelScope.launch {
+            repository.saveTrip(trip)
+            statusMessage.value = "Jadwal liburan '${trip.name}' disimpan"
+        }
+    }
+
+    fun deleteTrips(tripIds: List<Long>) {
+        if (tripIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.deleteTrips(tripIds)
+            if (count > 0) statusMessage.value = "$count jadwal liburan dihapus"
+        }
+    }
+
+    fun linkTransactionToTrip(transactionId: Long, tripId: Long?) {
+        viewModelScope.launch {
+            repository.linkTransactionToTrip(transactionId, tripId)
+        }
+    }
+
+    // Data Latih Scan Struk
+    fun saveReceiptTrainingProfile(profile: ReceiptTrainingProfile) {
+        viewModelScope.launch {
+            repository.saveReceiptTrainingProfile(profile)
+            statusMessage.value = "Data latih struk '${profile.merchantKeyword}' tersimpan"
+        }
+    }
+
+    fun deleteReceiptTrainingProfiles(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.deleteReceiptTrainingProfiles(ids)
+            if (count > 0) statusMessage.value = "$count profil latih struk dihapus"
         }
     }
 

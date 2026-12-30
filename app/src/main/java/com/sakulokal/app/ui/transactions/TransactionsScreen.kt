@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tune
@@ -50,6 +51,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
@@ -74,12 +76,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +92,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sakulokal.app.domain.formatter.IndonesianFormatters
 import com.sakulokal.app.domain.formatter.NominalColorFormatter
+import com.sakulokal.app.domain.formatter.NominalPolarity
 import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.CategoryKind
 import com.sakulokal.app.domain.model.DateFilterPreset
@@ -96,6 +101,7 @@ import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
 import com.sakulokal.app.domain.repository.FinanceRepository
 import com.sakulokal.app.domain.usecase.FilterTransactionsUseCase
+import com.sakulokal.app.service.FinanceNotificationListenerService
 import com.sakulokal.app.ui.home.TransactionRowItem
 import com.sakulokal.app.ui.theme.CategoryIconCatalog
 import com.sakulokal.app.ui.theme.nominalColorForPolarity
@@ -201,7 +207,11 @@ fun TransactionsScreen(
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showBulkDeleteConfirm by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    var isScanningNotifications by remember { mutableStateOf(false) }
+    var notificationScanMessage by remember { mutableStateOf<String?>(null) }
     val currentVisibleIds = remember(selectedTab, state.posted, state.drafts) {
         if (selectedTab == 0) state.posted.map { it.transaction.id }.toSet()
         else state.drafts.map { it.transaction.id }.toSet()
@@ -441,6 +451,131 @@ fun TransactionsScreen(
                     )
                 }
             }
+
+            if (selectedTab == 0) {
+                val filteredTotals = remember(state.posted) {
+                    val totalIn = state.posted
+                        .filter { it.transaction.type == TransactionType.INCOME }
+                        .sumOf { it.transaction.amountIdr }
+                    val totalOut = state.posted
+                        .filter { it.transaction.type == TransactionType.EXPENSE }
+                        .sumOf { it.transaction.amountIdr + it.transaction.interestOrFeeIdr }
+                    totalIn to totalOut
+                }
+                val showExpenseOnly = state.filter.types == setOf(TransactionType.EXPENSE)
+                val showIncomeOnly = state.filter.types == setOf(TransactionType.INCOME)
+                val showBoth = !showExpenseOnly && !showIncomeOnly
+                val incomeColor = nominalColorForPolarity(NominalPolarity.POSITIVE)
+                val expenseColor = nominalColorForPolarity(NominalPolarity.NEGATIVE)
+                val maskAmount: (Long) -> String = { v ->
+                    if (state.hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(v)
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    when {
+                        showExpenseOnly -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Total Pengeluaran ($dateLabel)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${state.posted.size} transaksi cocok filter",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = maskAmount(filteredTotals.second),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = expenseColor
+                                )
+                            }
+                        }
+                        showIncomeOnly -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Total Pemasukan ($dateLabel)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${state.posted.size} transaksi cocok filter",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = maskAmount(filteredTotals.first),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = incomeColor
+                                )
+                            }
+                        }
+                        showBoth -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Total Pemasukan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = maskAmount(filteredTotals.first),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = incomeColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "Total Pengeluaran",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = maskAmount(filteredTotals.second),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = expenseColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (selectedTab == 0) {
@@ -518,6 +653,98 @@ fun TransactionsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Cek Notifikasi Terbaru",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Pindai ulang notifikasi aktif agar transaksi tidak telat masuk.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = {
+                                        if (isScanningNotifications) return@Button
+                                        scope.launch {
+                                            isScanningNotifications = true
+                                            val result = FinanceNotificationListenerService.scanActiveNotificationsNow(context)
+                                            notificationScanMessage = result.message
+                                            isScanningNotifications = false
+                                        }
+                                    },
+                                    enabled = !isScanningNotifications
+                                ) {
+                                    if (isScanningNotifications) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Outlined.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isScanningNotifications) "Memindai..." else "Refresh")
+                                }
+                            }
+                            if (!notificationScanMessage.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface
+                                ) {
+                                    Text(
+                                        text = notificationScanMessage.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.drafts.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Belum ada antrean draft transaksi saat ini.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 items(state.drafts, key = { it.transaction.id }) { draft ->
                     val draftId = draft.transaction.id
                     val isSelected = draftId in activeSelectedIds

@@ -76,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,17 +96,23 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
+import com.sakulokal.app.service.FinanceNotificationListenerService
 import com.sakulokal.app.ui.analytics.AnalyticsViewModel
 import com.sakulokal.app.ui.analytics.ExpenseAnalyticsScreen
 import com.sakulokal.app.ui.drawer.DrawerCategoriesScreen
 import com.sakulokal.app.ui.drawer.DrawerDebtsScreen
 import com.sakulokal.app.ui.drawer.DrawerImportExportScreen
 import com.sakulokal.app.ui.drawer.DrawerNotificationAutomationScreen
+import androidx.compose.material.icons.outlined.FlightTakeoff
 import com.sakulokal.app.ui.drawer.DrawerProductCatalogScreen
 import com.sakulokal.app.ui.drawer.DrawerRecurringAndGoalsScreen
+import com.sakulokal.app.ui.drawer.DrawerTripsScreen
 import com.sakulokal.app.ui.drawer.DrawerSettingsScreen
 import com.sakulokal.app.ui.drawer.DrawerViewModel
 import com.sakulokal.app.ui.drawer.PinSecurityHelper
@@ -135,8 +142,9 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
 private enum class DrawerRoute(val title: String, val icon: ImageVector) {
     CATEGORIES("Kelola Kategori & Subkategori", Icons.Outlined.Category),
     RECURRING_AND_GOALS("Tagihan Berulang & Target Tabungan", Icons.Outlined.Repeat),
+    TRIPS("Pengeluaran Liburan", Icons.Outlined.FlightTakeoff),
     DEBTS("Buku Utang & Piutang", Icons.Outlined.RequestQuote),
-    BARCODE_CATALOG("Katalog Barcode Produk", Icons.Outlined.QrCode2),
+    BARCODE_CATALOG("Katalog Barcode & Latih Struk", Icons.Outlined.QrCode2),
     NOTIFICATIONS("Otomatisasi & Parser Notifikasi", Icons.Outlined.NotificationsActive),
     IMPORT_EXPORT("Import & Export Data", Icons.Outlined.ImportExport),
     SETTINGS("Pengaturan", Icons.Outlined.Settings)
@@ -213,6 +221,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
     var sheetInitialType by remember { mutableStateOf(TransactionType.EXPENSE) }
     var sheetInitialCategoryId by remember { mutableStateOf<Long?>(null) }
     var sheetInitialDestWalletId by remember { mutableStateOf<Long?>(null) }
+    var sheetInitialIsRecurring by remember { mutableStateOf(false) }
     var sheetOpenScanOnStart by remember { mutableStateOf(false) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -223,12 +232,14 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
         type: TransactionType = TransactionType.EXPENSE,
         openScan: Boolean = false,
         categoryId: Long? = null,
-        destWalletId: Long? = null
+        destWalletId: Long? = null,
+        isRecurring: Boolean = false
     ) {
         editingTransaction = null
         sheetInitialType = type
         sheetInitialCategoryId = categoryId
         sheetInitialDestWalletId = destWalletId
+        sheetInitialIsRecurring = isRecurring
         sheetOpenScanOnStart = openScan
         showTransactionSheet = true
     }
@@ -248,6 +259,26 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
             showExpenseAnalytics -> showExpenseAnalytics = false
             activeDrawerRoute != null -> activeDrawerRoute = null
             currentTab != MainTab.HOME -> currentTab = MainTab.HOME
+        }
+    }
+
+    val appContext = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, appContext) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    if (FinanceNotificationListenerService.isNotificationAccessGranted(appContext)) {
+                        runCatching {
+                            FinanceNotificationListenerService.scanActiveNotificationsNow(appContext)
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -338,6 +369,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                     listOf(
                         DrawerRoute.CATEGORIES,
                         DrawerRoute.RECURRING_AND_GOALS,
+                        DrawerRoute.TRIPS,
                         DrawerRoute.DEBTS,
                         DrawerRoute.BARCODE_CATALOG
                     ).forEach { route ->
@@ -607,7 +639,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         savingsGoals = drawerStateUi.savingsGoals,
                         wallets = homeState.wallets,
                         hideBalances = homeState.preferences.hideBalances,
-                        onOpenNewTransaction = { openNewTransactionSheet() },
+                        onOpenNewTransaction = { openNewTransactionSheet(isRecurring = true) },
                         onToggleRuleActive = homeViewModel::toggleRecurringRuleActive,
                         onDeleteRule = homeViewModel::deleteRecurringRule,
                         onRunDueNow = homeViewModel::runDueRecurringNow,
@@ -616,6 +648,15 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         onDeleteGoal = drawerViewModel::deleteSavingsGoal,
                         onDeleteRules = homeViewModel::deleteRecurringRules,
                         onDeleteGoals = drawerViewModel::deleteSavingsGoals
+                    )
+
+                    "DRAWER_${DrawerRoute.TRIPS.name}" -> DrawerTripsScreen(
+                        trips = drawerStateUi.trips,
+                        tripLinks = drawerStateUi.tripLinks,
+                        transactions = homeState.allPostedTransactions,
+                        hideBalances = homeState.preferences.hideBalances,
+                        onSaveTrip = drawerViewModel::saveTrip,
+                        onDeleteTrips = drawerViewModel::deleteTrips
                     )
 
                     "DRAWER_${DrawerRoute.DEBTS.name}" -> DrawerDebtsScreen(
@@ -632,7 +673,10 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         items = drawerStateUi.productCatalog,
                         onSaveItem = drawerViewModel::saveProductCatalogItem,
                         onDeleteItem = drawerViewModel::deleteProductCatalogItem,
-                        onDeleteItems = drawerViewModel::deleteProductCatalogItems
+                        onDeleteItems = drawerViewModel::deleteProductCatalogItems,
+                        trainingProfiles = drawerStateUi.receiptTrainingProfiles,
+                        onSaveTrainingProfile = drawerViewModel::saveReceiptTrainingProfile,
+                        onDeleteTrainingProfiles = drawerViewModel::deleteReceiptTrainingProfiles
                     )
 
                     "DRAWER_${DrawerRoute.NOTIFICATIONS.name}" -> DrawerNotificationAutomationScreen(
@@ -722,7 +766,8 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         onSaveWallet = walletsViewModel::saveWallet,
                         onReconcileWallet = walletsViewModel::reconcileWallet,
                         onOpenQuickTransfer = { openNewTransactionSheet(type = TransactionType.TRANSFER) },
-                        onDeleteWallets = walletsViewModel::deleteWallets
+                        onDeleteWallets = walletsViewModel::deleteWallets,
+                        onSetInvestmentCash = walletsViewModel::setInvestmentCash
                     )
 
                     else -> PlansOverviewScreen(
@@ -750,7 +795,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         onToggleRuleActive = homeViewModel::toggleRecurringRuleActive,
                         onDeleteRule = homeViewModel::deleteRecurringRule,
                         onRunDueNow = homeViewModel::runDueRecurringNow,
-                        onOpenNewTransaction = { openNewTransactionSheet() },
+                        onOpenNewTransaction = { openNewTransactionSheet(isRecurring = true) },
                         onOpenSettings = { activeDrawerRoute = DrawerRoute.SETTINGS },
                         onDeleteRules = homeViewModel::deleteRecurringRules
                     )
@@ -768,15 +813,20 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
             initialType = sheetInitialType,
             initialCategoryId = sheetInitialCategoryId,
             initialDestWalletId = sheetInitialDestWalletId,
+            initialIsRecurring = sheetInitialIsRecurring,
             openReceiptScanOnStart = sheetOpenScanOnStart,
+            trips = drawerStateUi.trips,
+            initialTripId = editingTransaction?.transaction?.id?.let { drawerStateUi.tripLinks[it] },
             onDismiss = {
                 showTransactionSheet = false
                 editingTransaction = null
                 sheetInitialCategoryId = null
                 sheetInitialDestWalletId = null
+                sheetInitialIsRecurring = false
             },
             onSaveCustomCategory = homeViewModel::saveCustomCategory,
             onDeleteCategory = homeViewModel::deleteCategory,
+            onSaveReceiptTraining = drawerViewModel::saveReceiptTrainingProfile,
             onSave = homeViewModel::saveTransaction
         )
     }

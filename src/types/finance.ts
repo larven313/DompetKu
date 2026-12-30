@@ -53,6 +53,7 @@ export interface Wallet {
   accountLabel?: string;
   iconKey?: string;
   isArchived?: boolean;
+  cashBalanceIdr?: number;
 }
 
 export interface Category {
@@ -95,6 +96,7 @@ export interface Transaction {
   exchangeRateIdrPerUnit?: number;
   splits: TransactionSplit[];
   deletedAt?: number | null;
+  tripId?: number | null;
 }
 
 export interface RecurringRule {
@@ -200,3 +202,59 @@ export interface AiSummaryRecord {
   source: 'LOCAL';
   updatedAt: number;
 }
+
+export interface TripPlan {
+  id: number;
+  name: string;
+  startAtMillis: number;
+  endAtMillis: number;
+  budgetIdr: number;
+  note: string;
+  createdAt: number;
+}
+
+export interface ReceiptTrainingProfile {
+  id: number;
+  merchantKeyword: string;
+  totalLabelHint: string;
+  useNextLine: boolean;
+  sampleText: string;
+  correctedAmountIdr: number;
+  sampleCount: number;
+  updatedAt: number;
+}
+
+export interface NotificationAppOption {
+  label: string;
+  packageName: string;
+  group: 'E-Wallet' | 'Bank & m-Banking' | 'Investasi' | 'Email';
+}
+
+export const KNOWN_NOTIFICATION_APPS: NotificationAppOption[] = [
+  { label: 'ShopeePay / Shopee', packageName: 'com.shopee.id', group: 'E-Wallet' },
+  { label: 'GoPay / Gojek', packageName: 'com.gojek.app', group: 'E-Wallet' },
+  { label: 'GoPay App', packageName: 'com.gojek.gopay', group: 'E-Wallet' },
+  { label: 'DANA', packageName: 'id.dana', group: 'E-Wallet' },
+  { label: 'OVO', packageName: 'ovo.id', group: 'E-Wallet' },
+  { label: 'LinkAja', packageName: 'com.telkom.mwallet', group: 'E-Wallet' },
+  { label: 'BYOND by BSI', packageName: 'id.co.bankbsi.byond', group: 'Bank & m-Banking' },
+  { label: 'BSI Mobile (Lama)', packageName: 'com.bsm.activity2', group: 'Bank & m-Banking' },
+  { label: 'Bank Jago', packageName: 'com.jago.digitalBanking', group: 'Bank & m-Banking' },
+  { label: 'myBCA', packageName: 'com.bca.mybca.omni.android', group: 'Bank & m-Banking' },
+  { label: 'BCA Mobile', packageName: 'com.bca', group: 'Bank & m-Banking' },
+  { label: "Livin' by Mandiri", packageName: 'id.bmri.livin', group: 'Bank & m-Banking' },
+  { label: 'BRImo (BRI)', packageName: 'id.co.bri.brimo', group: 'Bank & m-Banking' },
+  { label: 'wondr by BNI', packageName: 'id.bni.wondr', group: 'Bank & m-Banking' },
+  { label: 'BNI Mobile', packageName: 'src.com.bni', group: 'Bank & m-Banking' },
+  { label: 'SeaBank', packageName: 'id.co.bankbkemobile.digitalbank', group: 'Bank & m-Banking' },
+  { label: 'Jenius', packageName: 'com.btpn.dc', group: 'Bank & m-Banking' },
+  { label: 'CIMB OCTO', packageName: 'id.co.cimbniaga.mobile.android', group: 'Bank & m-Banking' },
+  { label: 'Blu by BCA Digital', packageName: 'com.bcadigital.blu', group: 'Bank & m-Banking' },
+  { label: 'Bibit', packageName: 'com.bibit.bibitid', group: 'Investasi' },
+  { label: 'Bareksa', packageName: 'com.bareksa.app', group: 'Investasi' },
+  { label: 'Gmail', packageName: 'com.google.android.gm', group: 'Email' },
+  { label: 'Outlook', packageName: 'com.microsoft.office.outlook', group: 'Email' },
+  { label: 'Samsung Email', packageName: 'com.samsung.android.email.provider', group: 'Email' },
+  { label: 'Yahoo Mail', packageName: 'com.yahoo.mobile.client.android.mail', group: 'Email' },
+];
+

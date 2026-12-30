@@ -82,7 +82,11 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { repository.toggleHideBalances() }
     }
 
-    fun saveTransaction(transaction: Transaction, recurringConfig: RecurringInputConfig? = null) {
+    fun saveTransaction(
+        transaction: Transaction,
+        recurringConfig: RecurringInputConfig? = null,
+        selectedTripId: Long? = null
+    ) {
         viewModelScope.launch {
             val isEdit = transaction.id != 0L
             val currentState = uiState.value
@@ -92,11 +96,17 @@ class HomeViewModel @Inject constructor(
                 salaryCategoryId = currentState.budgetSettings.salaryCategoryId
             )
             recordTransactionUseCase(transaction, recurringConfig)
-                .onSuccess {
+                .onSuccess { savedId ->
+                    if (selectedTripId != null) {
+                        repository.linkTransactionToTrip(savedId, selectedTripId.takeIf { it > 0L })
+                    } else if (isEdit) {
+                        repository.linkTransactionToTrip(savedId, null)
+                    }
                     val msg = when {
                         isEdit -> "Perubahan transaksi disimpan"
                         isSalaryReset -> "Gaji tercatat! Anggaran periode baru telah direset."
                         recurringConfig != null -> "Transaksi & jadwal berulang tersimpan"
+                        selectedTripId != null && selectedTripId > 0L -> "Transaksi dicatat & ditautkan ke liburan"
                         else -> "Transaksi tersimpan"
                     }
                     _events.emit(HomeEvent.ShowMessage(msg))

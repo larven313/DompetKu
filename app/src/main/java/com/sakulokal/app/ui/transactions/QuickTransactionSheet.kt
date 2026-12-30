@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FlightTakeoff
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -102,11 +103,13 @@ import com.sakulokal.app.domain.model.Category
 import com.sakulokal.app.domain.model.CategoryKind
 import com.sakulokal.app.domain.model.CustomIntervalUnit
 import com.sakulokal.app.domain.model.InputSource
+import com.sakulokal.app.domain.model.ReceiptTrainingProfile
 import com.sakulokal.app.domain.model.RecurrenceFrequency
 import com.sakulokal.app.domain.model.Transaction
 import com.sakulokal.app.domain.model.TransactionSplit
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
+import com.sakulokal.app.domain.model.TripPlan
 import com.sakulokal.app.domain.model.Wallet
 import com.sakulokal.app.domain.usecase.RecurringInputConfig
 import com.sakulokal.app.service.ReceiptScannerHelper
@@ -134,11 +137,15 @@ fun QuickTransactionSheet(
     initialType: TransactionType = TransactionType.EXPENSE,
     initialCategoryId: Long? = null,
     initialDestWalletId: Long? = null,
+    initialIsRecurring: Boolean = false,
     openReceiptScanOnStart: Boolean = false,
+    trips: List<TripPlan> = emptyList(),
+    initialTripId: Long? = null,
     onDismiss: () -> Unit,
     onSaveCustomCategory: (Category, (Long) -> Unit) -> Unit,
     onDeleteCategory: (Long, String) -> Unit,
-    onSave: (Transaction, RecurringInputConfig?) -> Unit
+    onSaveReceiptTraining: (ReceiptTrainingProfile) -> Unit = {},
+    onSave: (Transaction, RecurringInputConfig?, Long?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -216,10 +223,18 @@ fun QuickTransactionSheet(
     }
     var showDatePicker by remember { mutableStateOf(false) }
 
-    var isRecurring by remember(existing?.id) { mutableStateOf(false) }
+    var isRecurring by remember(existing?.id, initialIsRecurring) {
+        mutableStateOf(if (isEditing) false else initialIsRecurring)
+    }
     var recurringFrequency by remember { mutableStateOf(RecurrenceFrequency.MONTHLY) }
     var customIntervalValueText by remember { mutableStateOf("2") }
     var customIntervalUnit by remember { mutableStateOf(CustomIntervalUnit.WEEKS) }
+    var selectedTripId by remember(existing?.id, initialTripId) {
+        mutableStateOf(initialTripId)
+    }
+    var linkToTripChecked by remember(existing?.id, initialTripId) {
+        mutableStateOf(initialTripId != null && initialTripId > 0L)
+    }
 
     var merchantName by remember(existing?.id) {
         mutableStateOf(if (existing?.type == TransactionType.TRANSFER) existing.merchantName else "")
@@ -258,6 +273,7 @@ fun QuickTransactionSheet(
     var scanAmountReview by remember { mutableStateOf("") }
     var scanCodeReview by remember { mutableStateOf("") }
     var scanDateReview by remember { mutableStateOf<Long?>(null) }
+    var saveAsTrainingSample by remember { mutableStateOf(true) }
     var isScanning by remember { mutableStateOf(false) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -521,6 +537,29 @@ fun QuickTransactionSheet(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                                if (scan.confidenceNote.isNotBlank()) {
+                                    Text(
+                                        text = scan.confidenceNote,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { saveAsTrainingSample = !saveAsTrainingSample },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = saveAsTrainingSample,
+                                        onCheckedChange = { saveAsTrainingSample = it }
+                                    )
+                                    Text(
+                                        text = "Simpan sebagai data latih struk toko ini agar scan berikutnya lebih akurat",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -534,6 +573,15 @@ fun QuickTransactionSheet(
                                     Button(
                                         onClick = {
                                             val scannedMerchant = scanMerchantReview.trim()
+                                            val correctedAmt = scanAmountReview.toLongOrNull() ?: 0L
+                                            if (saveAsTrainingSample && scan.rawText.isNotBlank() && scannedMerchant.isNotBlank() && correctedAmt > 0L) {
+                                                val learned = ReceiptScannerHelper.learnProfileFromExample(
+                                                    merchantName = scannedMerchant,
+                                                    rawText = scan.rawText,
+                                                    correctTotalIdr = correctedAmt
+                                                )
+                                                onSaveReceiptTraining(learned)
+                                            }
                                             if (scannedMerchant.isNotBlank()) {
                                                 note = if (note.isBlank()) scannedMerchant else "$scannedMerchant · ${note.trim()}"
                                             }
@@ -1114,6 +1162,125 @@ fun QuickTransactionSheet(
                 }
             }
 
+            // 7b. Pengeluaran Liburan (otomatis jika tanggal+jam di dalam jadwal, atau opsi manual jika ada liburan mendatang)
+            if (selectedType == TransactionType.EXPENSE && trips.isNotEmpty()) {
+                val nowMillis = System.currentTimeMillis()
+                val autoMatchedTrip = remember(trips, occurredAtMillis) {
+                    trips.firstOrNull { occurredAtMillis in it.startAtMillis..it.endAtMillis }
+                }
+                val upcomingTrips = remember(trips, nowMillis) {
+                    trips.filter { it.endAtMillis >= nowMillis }.sortedBy { it.startAtMillis }
+                }
+
+                if (autoMatchedTrip != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.FlightTakeoff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Otomatis masuk ke liburan: ${autoMatchedTrip.name}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Transaksi ini tetap tercatat normal di menu Transaksi.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (upcomingTrips.isNotEmpty()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val next = !linkToTripChecked
+                                        linkToTripChecked = next
+                                        selectedTripId = if (next) selectedTripId ?: upcomingTrips.first().id else null
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.FlightTakeoff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Masuk ke Anggaran Liburan?",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Untuk tiket/hotel yang dibayar di luar tanggal liburan",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Checkbox(
+                                    checked = linkToTripChecked,
+                                    onCheckedChange = { checked ->
+                                        linkToTripChecked = checked
+                                        selectedTripId = if (checked) selectedTripId ?: upcomingTrips.first().id else null
+                                    }
+                                )
+                            }
+                            if (linkToTripChecked && upcomingTrips.size > 1) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    upcomingTrips.forEach { trip ->
+                                        FilterChip(
+                                            selected = (selectedTripId ?: upcomingTrips.first().id) == trip.id,
+                                            onClick = { selectedTripId = trip.id },
+                                            label = { Text(trip.name) }
+                                        )
+                                    }
+                                }
+                            } else if (linkToTripChecked && upcomingTrips.size == 1) {
+                                Text(
+                                    text = "Akan dimasukkan ke: ${upcomingTrips.first().name}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 8. Keterangan Opsional (Nama Toko/Judul dihilangkan untuk Pengeluaran & Pemasukan)
             if (selectedType == TransactionType.TRANSFER) {
                 OutlinedTextField(
@@ -1199,6 +1366,18 @@ fun QuickTransactionSheet(
                         null
                     }
 
+                    val resolvedTripLinkId: Long? = if (selectedType == TransactionType.EXPENSE) {
+                        val autoMatched = trips.firstOrNull { occurredAtMillis in it.startAtMillis..it.endAtMillis }
+                        val upcoming = trips.filter { it.endAtMillis >= System.currentTimeMillis() }
+                        when {
+                            autoMatched != null -> null // otomatis dihitung dari rentang tanggal+jam
+                            linkToTripChecked && upcoming.isNotEmpty() -> selectedTripId ?: upcoming.first().id
+                            else -> null
+                        }
+                    } else {
+                        null
+                    }
+
                     onSave(
                         Transaction(
                             id = existing?.id ?: 0L,
@@ -1220,7 +1399,8 @@ fun QuickTransactionSheet(
                             splits = splits,
                             createdAt = existing?.createdAt ?: System.currentTimeMillis()
                         ),
-                        recurringConfig
+                        recurringConfig,
+                        resolvedTripLinkId
                     )
                     onDismiss()
                 },

@@ -39,12 +39,16 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FlightTakeoff
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.Search
@@ -57,6 +61,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -80,6 +85,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,17 +113,21 @@ import com.sakulokal.app.ui.plans.ExportDateRangeSelector
 import com.sakulokal.app.domain.model.CustomIntervalUnit
 import com.sakulokal.app.domain.model.DebtDirection
 import com.sakulokal.app.domain.model.DebtItem
+import com.sakulokal.app.domain.model.KnownNotificationApps
 import com.sakulokal.app.domain.model.NotificationLogItem
 import com.sakulokal.app.domain.model.NotificationMode
 import com.sakulokal.app.domain.model.NotificationRuleItem
 import com.sakulokal.app.domain.model.ProductCatalogItem
+import com.sakulokal.app.domain.model.ReceiptTrainingProfile
 import com.sakulokal.app.domain.model.RecurrenceFrequency
 import com.sakulokal.app.domain.model.RecurringRule
 import com.sakulokal.app.domain.model.SavingsGoalItem
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.Wallet
+import com.sakulokal.app.service.FinanceNotificationListenerService
 import com.sakulokal.app.service.NotificationParsePreview
 import com.sakulokal.app.service.NotificationRegexEvaluator
+import kotlinx.coroutines.launch
 import com.sakulokal.app.ui.components.BulkDeleteConfirmDialog
 import com.sakulokal.app.ui.components.BulkSelectionActionBar
 import com.sakulokal.app.ui.components.CategoryManagementCard
@@ -180,7 +190,7 @@ fun DrawerRecurringAndGoalsScreen(
     onDeleteGoals: (List<Long>) -> Unit = { ids -> ids.forEach(onDeleteGoal) }
 ) {
     val haptic = LocalHapticFeedback.current
-    var activeTab by remember { mutableIntStateOf(0) }
+    var activeTab by remember { mutableIntStateOf(1) }
     var editingGoal by remember { mutableStateOf<SavingsGoalItem?>(null) }
     var showGoalEditor by remember { mutableStateOf(false) }
     var contributingGoal by remember { mutableStateOf<SavingsGoalItem?>(null) }
@@ -217,18 +227,18 @@ fun DrawerRecurringAndGoalsScreen(
         item {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
-                    selected = activeTab == 0,
-                    onClick = { activeTab = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-                ) {
-                    Text("Target Tabungan (${savingsGoals.size})", maxLines = 1)
-                }
-                SegmentedButton(
                     selected = activeTab == 1,
                     onClick = { activeTab = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                ) {
+                    Text("Tagihan Berulang (${recurringRules.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                SegmentedButton(
+                    selected = activeTab == 0,
+                    onClick = { activeTab = 0 },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
                 ) {
-                    Text("Tagihan Berulang (${recurringRules.size})", maxLines = 1)
+                    Text("Target Tabungan (${savingsGoals.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -554,7 +564,26 @@ fun DrawerRecurringAndGoalsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(rule.title, style = MaterialTheme.typography.titleMedium)
+                                val isAutoSalary = rule.note.contains("[AUTO_GAJI]") || rule.title.equals("Gaji Bulanan", ignoreCase = true)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(rule.title, style = MaterialTheme.typography.titleMedium)
+                                    if (isAutoSalary) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "Otomatis Gajian",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = "$freqText · ${walletMap[rule.walletId]?.name ?: "Dompet"}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -566,12 +595,20 @@ fun DrawerRecurringAndGoalsScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = formatted.text,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = nominalColorForPolarity(formatted.polarity)
-                                )
+                                if (rule.amountIdr <= 0L) {
+                                    Text(
+                                        text = "Nominal belum diatur (isi di Menu Rencana / Anggaran)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Text(
+                                        text = formatted.text,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = nominalColorForPolarity(formatted.polarity)
+                                    )
+                                }
                             }
                             if (isRuleSelectionMode) {
                                 Checkbox(checked = isSelected, onCheckedChange = null)
@@ -1209,7 +1246,10 @@ fun DrawerProductCatalogScreen(
     onSaveItem: (ProductCatalogItem) -> Unit,
     onDeleteItem: (Long) -> Unit,
     modifier: Modifier = Modifier,
-    onDeleteItems: (List<Long>) -> Unit = { ids -> ids.forEach(onDeleteItem) }
+    onDeleteItems: (List<Long>) -> Unit = { ids -> ids.forEach(onDeleteItem) },
+    trainingProfiles: List<ReceiptTrainingProfile> = emptyList(),
+    onSaveTrainingProfile: (ReceiptTrainingProfile) -> Unit = {},
+    onDeleteTrainingProfiles: (List<Long>) -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     var query by remember { mutableStateOf("") }
@@ -1288,6 +1328,14 @@ fun DrawerProductCatalogScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "receipt_training_card") {
+                ReceiptTrainingSectionCard(
+                    profiles = trainingProfiles,
+                    onSaveProfile = onSaveTrainingProfile,
+                    onDeleteProfiles = onDeleteTrainingProfiles
+                )
             }
         }
 
@@ -1504,12 +1552,18 @@ fun DrawerNotificationAutomationScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
     var listenerEnabled by remember(context) {
         mutableStateOf(
             NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
         )
     }
+    var serviceConnected by remember {
+        mutableStateOf(FinanceNotificationListenerService.isServiceConnected())
+    }
+    var isScanning by remember { mutableStateOf(false) }
+    var lastScanMessage by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1517,6 +1571,7 @@ fun DrawerNotificationAutomationScreen(
                 listenerEnabled = NotificationManagerCompat
                     .getEnabledListenerPackages(context)
                     .contains(context.packageName)
+                serviceConnected = FinanceNotificationListenerService.isServiceConnected()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1605,10 +1660,14 @@ fun DrawerNotificationAutomationScreen(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = if (listenerEnabled) "AKTIF" else "BELUM AKTIF",
+                                        text = when {
+                                            !listenerEnabled -> "BELUM AKTIF"
+                                            serviceConnected -> "AKTIF"
+                                            else -> "TERPUTUS"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (listenerEnabled) {
+                                        color = if (listenerEnabled && serviceConnected) {
                                             nominalColorForPolarity(NominalPolarity.POSITIVE)
                                         } else {
                                             MaterialTheme.colorScheme.error
@@ -1619,14 +1678,60 @@ fun DrawerNotificationAutomationScreen(
                         }
 
                         Text(
-                            text = if (listenerEnabled) {
-                                "Akses Notifikasi perangkat sudah AKTIF. Notifikasi transaksi dari aplikasi/email dalam allowlist di bawah otomatis diproses ke Antrean Draft."
-                            } else {
-                                "Akses Notifikasi (Notification Access) belum aktif. Mengaktifkan 'Tampilkan notifikasi' di Info Aplikasi saja TIDAK cukup — Anda harus mengaktifkan izin 'Akses Notifikasi' untuk DompetKu."
+                            text = when {
+                                !listenerEnabled ->
+                                    "Akses Notifikasi (Notification Access) belum aktif. Mengaktifkan 'Tampilkan notifikasi' di Info Aplikasi saja TIDAK cukup — Anda harus mengaktifkan izin 'Akses Notifikasi' untuk DompetKu."
+                                !serviceConnected ->
+                                    "Izin sudah aktif, namun sistem sedang menidurkan layanan pendengar. Tekan 'Refresh & Pindai Notif' di bawah untuk menghubungkan ulang dan memeriksa notifikasi aktif."
+                                else ->
+                                    "Akses Notifikasi perangkat sudah AKTIF. Notifikasi transaksi otomatis diproses ke Antrean Draft, atau tekan Refresh untuk memindai ulang notifikasi aktif sekarang."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        Button(
+                            onClick = {
+                                if (isScanning) return@Button
+                                scope.launch {
+                                    isScanning = true
+                                    val summary = FinanceNotificationListenerService.scanActiveNotificationsNow(context)
+                                    listenerEnabled = summary.permissionGranted
+                                    serviceConnected = summary.serviceConnected
+                                    lastScanMessage = summary.message
+                                    isScanning = false
+                                }
+                            },
+                            enabled = !isScanning,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isScanning) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isScanning) "Memindai Notifikasi Aktif..." else "Refresh & Pindai Notif Sekarang")
+                        }
+
+                        if (!lastScanMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = lastScanMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
 
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -1656,7 +1761,7 @@ fun DrawerNotificationAutomationScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
+                            OutlinedButton(
                                 onClick = {
                                     runCatching {
                                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -2074,6 +2179,8 @@ private fun NotificationRuleEditorDialog(
     var ruleName by remember { mutableStateOf(initialRule?.ruleName.orEmpty()) }
     var appDisplayName by remember { mutableStateOf(initialRule?.appDisplayName.orEmpty()) }
     var packageName by remember { mutableStateOf(initialRule?.packageName.orEmpty()) }
+    var selectedPackages by remember { mutableStateOf(KnownNotificationApps.parsePackages(initialRule?.packageName.orEmpty())) }
+    var showAdvancedManual by remember { mutableStateOf(false) }
     var amountRegex by remember { mutableStateOf(initialRule?.amountRegex ?: """(?:Rp|IDR)\s*([0-9.,]+)""") }
     var merchantRegex by remember { mutableStateOf(initialRule?.merchantRegex.orEmpty()) }
     var keywordsText by remember { mutableStateOf(initialRule?.keywordTriggers?.joinToString(", ").orEmpty()) }
@@ -2081,6 +2188,13 @@ private fun NotificationRuleEditorDialog(
     var direction by remember { mutableStateOf(initialRule?.direction ?: TransactionType.EXPENSE) }
     var selectedWalletId by remember { mutableStateOf(initialRule?.defaultWalletId) }
     var walletMenuExpanded by remember { mutableStateOf(false) }
+
+    val groupedApps = remember { KnownNotificationApps.ALL.groupBy { it.group } }
+
+    fun syncPackageField(nextSet: Set<String>) {
+        selectedPackages = nextSet
+        packageName = nextSet.joinToString(", ")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2094,45 +2208,126 @@ private fun NotificationRuleEditorDialog(
                     value = ruleName,
                     onValueChange = { ruleName = it },
                     label = { Text("Nama Aturan") },
+                    placeholder = { Text("Contoh: BYOND by BSI Keluar") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = appDisplayName,
                     onValueChange = { appDisplayName = it },
-                    label = { Text("Nama Aplikasi / Bank (mis. BYOND by BSI)") },
+                    label = { Text("Nama Bank / E-Wallet") },
+                    placeholder = { Text("Contoh: BYOND by BSI") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = packageName,
-                    onValueChange = { packageName = it },
-                    label = { Text("Package Name Android (pisah koma)") },
-                    placeholder = { Text("com.shopee.id, com.google.android.gm") },
-                    maxLines = 2,
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = amountRegex,
-                    onValueChange = { amountRegex = it },
-                    label = { Text("Pola Regex Nominal") },
-                    singleLine = true,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Pilih Aplikasi (${selectedPackages.size} dicentang)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Centang aplikasi bank, e-wallet, atau email (Gmail) yang mengirim notifikasi transaksi.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        groupedApps.forEach { (groupName, apps) ->
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = groupName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            apps.forEach { option ->
+                                val isChecked = selectedPackages.any { it.equals(option.packageName, ignoreCase = true) }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 38.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            val next = if (checked) {
+                                                selectedPackages + option.packageName
+                                            } else {
+                                                selectedPackages.filterNot { it.equals(option.packageName, ignoreCase = true) }.toSet()
+                                            }
+                                            syncPackageField(next)
+                                            if (appDisplayName.isBlank() && checked && option.group != "Email") {
+                                                appDisplayName = option.label
+                                            }
+                                            if (ruleName.isBlank() && checked && option.group != "Email") {
+                                                ruleName = option.label
+                                            }
+                                        }
+                                    )
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = { showAdvancedManual = !showAdvancedManual },
                     modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = merchantRegex,
-                    onValueChange = { merchantRegex = it },
-                    label = { Text("Pola Regex Merchant (opsional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = keywordsText,
-                    onValueChange = { keywordsText = it },
-                    label = { Text("Kata Kunci Pemicu (pisah koma, opsional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                ) {
+                    Icon(
+                        imageVector = if (showAdvancedManual) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (showAdvancedManual) "Sembunyikan Opsi Lanjutan" else "Opsi Lanjutan (Regex & Package Manual)")
+                }
+                if (showAdvancedManual) {
+                    OutlinedTextField(
+                        value = packageName,
+                        onValueChange = { raw ->
+                            packageName = raw
+                            selectedPackages = KnownNotificationApps.parsePackages(raw)
+                        },
+                        label = { Text("Package Name Android (pisah koma)") },
+                        placeholder = { Text("com.shopee.id, com.google.android.gm") },
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = amountRegex,
+                        onValueChange = { amountRegex = it },
+                        label = { Text("Pola Regex Nominal") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = merchantRegex,
+                        onValueChange = { merchantRegex = it },
+                        label = { Text("Pola Regex Merchant (opsional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = keywordsText,
+                        onValueChange = { keywordsText = it },
+                        label = { Text("Kata Kunci Pemicu (pisah koma, opsional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 if (wallets.isNotEmpty()) {
                     val selectedWalletLabel = wallets.firstOrNull { it.id == selectedWalletId }?.name
                         ?: "Deteksi Otomatis (Sesuai Nama Bank)"
