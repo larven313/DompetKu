@@ -214,7 +214,7 @@ class AiAgentViewModel @Inject constructor(
             ?: wallets.firstOrNull()?.id
             ?: return false
         val destWalletId = if (proposal.type == TransactionType.TRANSFER) {
-            proposal.destinationWalletId?.takeIf { id -> wallets.any { it.id == id && it != validWalletId } }
+            proposal.destinationWalletId?.takeIf { id -> wallets.any { it.id == id && it.id != validWalletId } }
                 ?: wallets.firstOrNull { it.id != validWalletId }?.id
                 ?: return false
         } else {
