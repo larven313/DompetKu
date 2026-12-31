@@ -138,6 +138,7 @@ import com.sakulokal.app.ui.theme.RupiahVisualTransformation
 import com.sakulokal.app.ui.theme.nominalColorForPolarity
 import java.io.File
 import java.util.UUID
+import com.sakulokal.app.ui.components.DompetKuPullToRefreshBox
 import kotlin.math.roundToInt
 
 // 1. Kelola Kategori & Subkategori
@@ -154,18 +155,20 @@ fun DrawerCategoriesScreen(
         }
     }
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            CategoryManagementCard(
-                categories = categories,
-                onSaveCategory = onSaveCategory,
-                onDeleteCategory = onDeleteCategory,
-                onDeleteCategories = onDeleteCategories
-            )
+    DompetKuPullToRefreshBox(modifier = modifier) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                CategoryManagementCard(
+                    categories = categories,
+                    onSaveCategory = onSaveCategory,
+                    onDeleteCategory = onDeleteCategory,
+                    onDeleteCategories = onDeleteCategories
+                )
+            }
         }
     }
 }
@@ -217,8 +220,9 @@ fun DrawerRecurringAndGoalsScreen(
     fun mask(amount: Long, showPlus: Boolean = false): String =
         if (hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(amount, showPlus)
 
+    DompetKuPullToRefreshBox(modifier = modifier) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
@@ -629,6 +633,7 @@ fun DrawerRecurringAndGoalsScreen(
             }
         }
     }
+    }
 
     if (showGoalEditor) {
         SavingsGoalEditorDialog(
@@ -871,8 +876,9 @@ fun DrawerDebtsScreen(
     val positiveColor = nominalColorForPolarity(NominalPolarity.POSITIVE)
     val negativeColor = nominalColorForPolarity(NominalPolarity.NEGATIVE)
 
+    DompetKuPullToRefreshBox(modifier = modifier) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1052,6 +1058,7 @@ fun DrawerDebtsScreen(
                 }
             }
         }
+    }
     }
 
     if (showCreateDialog && wallets.isNotEmpty()) {
@@ -1273,8 +1280,9 @@ fun DrawerProductCatalogScreen(
         selectedProductIds = emptySet()
     }
 
+    DompetKuPullToRefreshBox(modifier = modifier) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1428,6 +1436,7 @@ fun DrawerProductCatalogScreen(
                 }
             }
         }
+    }
     }
 
     if (showEditor) {
@@ -1602,8 +1611,21 @@ fun DrawerNotificationAutomationScreen(
         selectedRuleIds = emptySet()
     }
 
+    DompetKuPullToRefreshBox(
+        modifier = modifier,
+        onRefresh = {
+            if (!isScanning) {
+                isScanning = true
+                val summary = FinanceNotificationListenerService.scanActiveNotificationsNow(context)
+                listenerEnabled = summary.permissionGranted
+                serviceConnected = summary.serviceConnected
+                lastScanMessage = summary.message
+                isScanning = false
+            }
+        }
+    ) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1682,40 +1704,29 @@ fun DrawerNotificationAutomationScreen(
                                 !listenerEnabled ->
                                     "Akses Notifikasi (Notification Access) belum aktif. Mengaktifkan 'Tampilkan notifikasi' di Info Aplikasi saja TIDAK cukup — Anda harus mengaktifkan izin 'Akses Notifikasi' untuk DompetKu."
                                 !serviceConnected ->
-                                    "Izin sudah aktif, namun sistem sedang menidurkan layanan pendengar. Tekan 'Refresh & Pindai Notif' di bawah untuk menghubungkan ulang dan memeriksa notifikasi aktif."
+                                    "Izin sudah aktif, namun sistem sedang menidurkan layanan pendengar. Tarik layar ke bawah lalu lepas untuk menghubungkan ulang dan memeriksa notifikasi aktif."
                                 else ->
-                                    "Akses Notifikasi perangkat sudah AKTIF. Notifikasi transaksi otomatis diproses ke Antrean Draft, atau tekan Refresh untuk memindai ulang notifikasi aktif sekarang."
+                                    "Akses Notifikasi perangkat sudah AKTIF. Notifikasi transaksi otomatis diproses ke Antrean Draft. Tarik layar ke bawah lalu lepas untuk memindai ulang notifikasi aktif."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        Button(
-                            onClick = {
-                                if (isScanning) return@Button
-                                scope.launch {
-                                    isScanning = true
-                                    val summary = FinanceNotificationListenerService.scanActiveNotificationsNow(context)
-                                    listenerEnabled = summary.permissionGranted
-                                    serviceConnected = summary.serviceConnected
-                                    lastScanMessage = summary.message
-                                    isScanning = false
-                                }
-                            },
-                            enabled = !isScanning,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (isScanning) {
+                        if (isScanning) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
+                                    strokeWidth = 2.dp
                                 )
-                            } else {
-                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "Memindai notifikasi aktif...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isScanning) "Memindai Notifikasi Aktif..." else "Refresh & Pindai Notif Sekarang")
                         }
 
                         if (!lastScanMessage.isNullOrBlank()) {
@@ -2140,6 +2151,7 @@ fun DrawerNotificationAutomationScreen(
                 }
             }
         }
+    }
     }
 
     if (showRuleEditor) {

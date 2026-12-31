@@ -34,6 +34,7 @@ import {
 } from '../types/finance';
 
 export type DrawerModuleRoute =
+  | 'ai_agent'
   | 'categories'
   | 'recurring_goals'
   | 'trips'
@@ -51,6 +52,7 @@ export const DRAWER_NAV_GROUPS: Array<{
   {
     groupLabel: 'Perencanaan & Pencatatan',
     items: [
+      { key: 'ai_agent', label: 'Asisten AI Catat Cepat', subtitle: 'Tambah banyak transaksi via chat & tanya saldo' },
       { key: 'categories', label: 'Kelola Kategori & Subkategori', subtitle: 'Tambah, ubah ikon/warna & hapus' },
       { key: 'recurring_goals', label: 'Tagihan Berulang & Target Tabungan', subtitle: 'Jadwal rutin & target dana' },
       { key: 'trips', label: 'Pengeluaran Liburan', subtitle: 'Lacak biaya liburan sesuai tanggal & jam' },
@@ -1359,20 +1361,10 @@ export const NotificationParserSection: React.FC<{
           <div>
             <h1 className="text-lg font-bold text-slate-900">Allowlist Parser Notifikasi M-Banking, E-Wallet &amp; Email</h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Cukup centang aplikasi yang ingin dibaca notifikasinya tanpa perlu mengetik package manual.
+              Cukup centang aplikasi yang ingin dibaca notifikasinya. Tarik layar ke bawah lalu lepas untuk memindai ulang notifikasi aktif.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {onRefreshNotifications && (
-              <button
-                type="button"
-                onClick={() => setScanNotice(onRefreshNotifications())}
-                className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
-              >
-                <RefreshIcon />
-                <span>Refresh &amp; Pindai Notif</span>
-              </button>
-            )}
             {rules.length > 0 && (
               <button
                 type="button"

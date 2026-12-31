@@ -17,10 +17,13 @@ import {
   ReceiptLongIcon,
   RefreshIcon,
   SearchIcon,
+  SparklesIcon,
   SwapHorizIcon,
   TrackChangesIcon,
   TuneIcon,
 } from './components/Icons';
+import { AiAgentSection } from './components/AiAgentSection';
+import { PullToRefresh } from './components/PullToRefresh';
 import { ArchitectureView } from './components/ArchitectureView';
 import { BudgetPlannerView, HomeBudgetPreviewCard } from './components/BudgetPlannerView';
 import { CategoryDropdown } from './components/CategoryDropdown';
@@ -57,6 +60,7 @@ import {
   resolveAiPeriodWindow,
   shouldRefreshDailyCache,
 } from './lib/aiSummary';
+import { processAiAgentMessage } from './lib/aiAgent';
 import { presentTransactionNominal } from './lib/nominalColors';
 import {
   ExportDatePreset,
@@ -74,6 +78,8 @@ import {
 import { detectBrandByName } from './lib/walletBrands';
 import { computeNextSalaryDueMillis } from './lib/receiptParser';
 import {
+  AiAgentMessage,
+  AiAgentTransactionProposal,
   AiSummaryRecord,
   AppPreferences,
   BudgetSettings,
@@ -184,6 +190,7 @@ interface PersistedState {
   trips: TripPlan[];
   receiptTrainingProfiles: ReceiptTrainingProfile[];
   aiSummaryCache: Record<string, AiSummaryRecord>;
+  aiAgentMessages?: AiAgentMessage[];
   nextId: number;
 }
 
@@ -218,6 +225,7 @@ function createEmptyState(cycleStartDay = 1, appLockEnabled = false): PersistedS
     trips: [],
     receiptTrainingProfiles: [],
     aiSummaryCache: {},
+    aiAgentMessages: [],
     nextId: 300,
   };
 }
@@ -396,6 +404,7 @@ function createSampleState(cycleStartDay = 1, appLockEnabled = false): Persisted
     trips: [],
     receiptTrainingProfiles: [],
     aiSummaryCache: {},
+    aiAgentMessages: [],
     nextId: 300,
   };
 }
@@ -463,6 +472,7 @@ export default function App() {
             ? parsed.receiptTrainingProfiles
             : [],
           aiSummaryCache: parsed.aiSummaryCache ?? {},
+          aiAgentMessages: Array.isArray(parsed.aiAgentMessages) ? parsed.aiAgentMessages : [],
           nextId: Math.max(parsed.nextId ?? 300, 300),
         };
       }
@@ -722,6 +732,214 @@ export default function App() {
       const match = deltas.filter((d) => d.walletId === w.id).reduce((acc, d) => acc + d.deltaIdr * sign, 0);
       return match === 0 ? w : { ...w, balanceIdr: w.balanceIdr + match };
     });
+
+  const handleAiSendMessage = (rawText: string) => {
+    const text = rawText.trim();
+    if (!text) return;
+    const userMsg: AiAgentMessage = {
+      id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      role: 'USER',
+      text,
+      proposals: [],
+      isAiGenerated: false,
+      createdAtMillis: Date.now(),
+    };
+    const replyMsg = processAiAgentMessage({
+      userText: text,
+      wallets: state.wallets,
+      categories: state.categories,
+      transactions: state.transactions,
+      budgetSettings: state.budgetSettings,
+      recurringRules: state.recurringRules,
+      defaultWalletId: state.preferences.defaultWalletId,
+    });
+    setState((prev) => ({
+      ...prev,
+      aiAgentMessages: [...(prev.aiAgentMessages ?? []), userMsg, replyMsg].slice(-50),
+    }));
+  };
+
+  const handleAiUpdateProposal = (
+    messageId: string,
+    proposalId: string,
+    updater: (prev: AiAgentTransactionProposal) => AiAgentTransactionProposal
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      aiAgentMessages: (prev.aiAgentMessages ?? []).map((m) =>
+        m.id !== messageId
+          ? m
+          : {
+              ...m,
+              proposals: m.proposals.map((p) =>
+                p.id === proposalId && p.status === 'PENDING' ? updater(p) : p
+              ),
+            }
+      ),
+    }));
+  };
+
+  const handleAiApproveProposal = (messageId: string, proposalId: string) => {
+    setState((prev) => {
+      const msg = (prev.aiAgentMessages ?? []).find((m) => m.id === messageId);
+      const prop = msg?.proposals.find((p) => p.id === proposalId);
+      if (!prop || prop.status !== 'PENDING' || prop.amountIdr <= 0) return prev;
+      const validWallet = prev.wallets.find((w) => w.id === prop.walletId && !w.isArchived) ?? prev.wallets.find((w) => !w.isArchived);
+      if (!validWallet) return prev;
+      const destWalletId =
+        prop.type === 'TRANSFER'
+          ? prev.wallets.find((w) => w.id === prop.destinationWalletId && !w.isArchived && w.id !== validWallet.id)?.id ??
+            prev.wallets.find((w) => !w.isArchived && w.id !== validWallet.id)?.id
+          : undefined;
+      if (prop.type === 'TRANSFER' && !destWalletId) return prev;
+      const newTx: Transaction = {
+        id: prev.nextId,
+        type: prop.type,
+        amountIdr: prop.amountIdr,
+        interestOrFeeIdr: 0,
+        sourceWalletId: validWallet.id,
+        destinationWalletId: destWalletId,
+        categoryId: prop.type === 'TRANSFER' ? undefined : prop.categoryId ?? undefined,
+        occurredAt: prop.occurredAtMillis,
+        merchantName: prop.merchantName.trim() || 'Transaksi AI',
+        note: prop.note || 'Dicatat lewat Asisten AI',
+        tags: ['ai-agent'],
+        inputSource: 'MANUAL',
+        isDraft: false,
+        splits: [],
+      };
+      const nextWallets = applyWalletDeltas(prev.wallets, calculateWalletDeltas(newTx), 1);
+      setToast({ message: `Transaksi "${newTx.merchantName}" berhasil dicatat.` });
+      return {
+        ...prev,
+        wallets: nextWallets,
+        transactions: [newTx, ...prev.transactions],
+        nextId: prev.nextId + 1,
+        aiAgentMessages: (prev.aiAgentMessages ?? []).map((m) =>
+          m.id !== messageId
+            ? m
+            : {
+                ...m,
+                proposals: m.proposals.map((p) =>
+                  p.id === proposalId ? { ...p, status: 'APPROVED' as const } : p
+                ),
+              }
+        ),
+      };
+    });
+  };
+
+  const handleAiApproveAllPending = (messageId: string) => {
+    setState((prev) => {
+      const msg = (prev.aiAgentMessages ?? []).find((m) => m.id === messageId);
+      if (!msg) return prev;
+      const pending = msg.proposals.filter((p) => p.status === 'PENDING' && p.amountIdr > 0);
+      if (pending.length === 0) return prev;
+      let nextWallets = prev.wallets;
+      let nextTransactions = prev.transactions;
+      let nextId = prev.nextId;
+      const approvedIds = new Set<string>();
+      for (const prop of pending) {
+        const validWallet = nextWallets.find((w) => w.id === prop.walletId && !w.isArchived) ?? nextWallets.find((w) => !w.isArchived);
+        if (!validWallet) continue;
+        const destWalletId =
+          prop.type === 'TRANSFER'
+            ? nextWallets.find((w) => w.id === prop.destinationWalletId && !w.isArchived && w.id !== validWallet.id)?.id ??
+              nextWallets.find((w) => !w.isArchived && w.id !== validWallet.id)?.id
+            : undefined;
+        if (prop.type === 'TRANSFER' && !destWalletId) continue;
+        const newTx: Transaction = {
+          id: nextId,
+          type: prop.type,
+          amountIdr: prop.amountIdr,
+          interestOrFeeIdr: 0,
+          sourceWalletId: validWallet.id,
+          destinationWalletId: destWalletId,
+          categoryId: prop.type === 'TRANSFER' ? undefined : prop.categoryId ?? undefined,
+          occurredAt: prop.occurredAtMillis,
+          merchantName: prop.merchantName.trim() || 'Transaksi AI',
+          note: prop.note || 'Dicatat lewat Asisten AI',
+          tags: ['ai-agent'],
+          inputSource: 'MANUAL',
+          isDraft: false,
+          splits: [],
+        };
+        nextId += 1;
+        nextWallets = applyWalletDeltas(nextWallets, calculateWalletDeltas(newTx), 1);
+        nextTransactions = [newTx, ...nextTransactions];
+        approvedIds.add(prop.id);
+      }
+      if (approvedIds.size > 0) {
+        setToast({ message: `${approvedIds.size} transaksi berhasil disetujui & dicatat.` });
+      }
+      return {
+        ...prev,
+        wallets: nextWallets,
+        transactions: nextTransactions,
+        nextId,
+        aiAgentMessages: (prev.aiAgentMessages ?? []).map((m) =>
+          m.id !== messageId
+            ? m
+            : {
+                ...m,
+                proposals: m.proposals.map((p) =>
+                  approvedIds.has(p.id) ? { ...p, status: 'APPROVED' as const } : p
+                ),
+              }
+        ),
+      };
+    });
+  };
+
+  const handleAiDiscardProposal = (messageId: string, proposalId: string) => {
+    setState((prev) => ({
+      ...prev,
+      aiAgentMessages: (prev.aiAgentMessages ?? []).map((m) =>
+        m.id !== messageId
+          ? m
+          : {
+              ...m,
+              proposals: m.proposals.map((p) =>
+                p.id === proposalId ? { ...p, status: 'DISCARDED' as const } : p
+              ),
+            }
+      ),
+    }));
+  };
+
+  const handleAiClearHistory = () => {
+    setState((prev) => ({ ...prev, aiAgentMessages: [] }));
+    setToast({ message: 'Riwayat percakapan dibersihkan.' });
+  };
+
+  const handlePullToRefresh = () => {
+    if (activeTab === 'analytics') {
+      const monthWindow = resolveAiPeriodWindow('MONTH');
+      const fresh = generateLocalAiSummary(
+        state.transactions,
+        state.categories,
+        budgetSummary,
+        monthWindow,
+        Date.now()
+      );
+      setState((p) => ({
+        ...p,
+        aiSummaryCache: { ...p.aiSummaryCache, [monthWindow.periodKey]: fresh },
+      }));
+      setToast({ message: 'Grafik & ringkasan AI disegarkan.' });
+    } else if (
+      (activeTab === 'transactions' && txSubTab === 'drafts') ||
+      (activeTab === 'drawer' && activeDrawerRoute === 'notifications')
+    ) {
+      const msg =
+        draftTransactions.length > 0
+          ? `Antrean disegarkan · ${draftTransactions.length} draft menunggu konfirmasi. (Pemindaian notifikasi perangkat aktif penuh di APK Android).`
+          : 'Antrean disegarkan · Tidak ada draft baru. (Pemindaian notifikasi perangkat aktif penuh di APK Android).';
+      setToast({ message: msg });
+    } else {
+      setToast({ message: 'Data lokal disegarkan.' });
+    }
+  };
 
   const handleSaveTransaction = (
     draftTx: Omit<Transaction, 'id'>,
@@ -1597,7 +1815,9 @@ export default function App() {
   }
 
   const drawerTitle =
-    activeDrawerRoute === 'categories'
+    activeDrawerRoute === 'ai_agent'
+      ? 'Asisten AI Catat Cepat'
+      : activeDrawerRoute === 'categories'
       ? 'Kelola Kategori & Subkategori'
       : activeDrawerRoute === 'recurring_goals'
       ? 'Tagihan Berulang & Target Tabungan'
@@ -1704,6 +1924,7 @@ export default function App() {
       </header>
 
       <main key={`${activeTab}-${activeDrawerRoute}`} className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 animate-saku-view">
+        <PullToRefresh onRefresh={handlePullToRefresh} className="space-y-6">
         {activeTab === 'home' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-7 space-y-6">
@@ -1788,6 +2009,28 @@ export default function App() {
                   <span>Scan Struk</span>
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDrawerRoute('ai_agent');
+                  setActiveTab('drawer');
+                }}
+                className="w-full rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-50 px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                    <SparklesIcon />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 truncate">Asisten AI Catat Cepat</p>
+                    <p className="text-[11px] text-slate-600 truncate">
+                      Tulis singkat banyak transaksi sekaligus atau tanya saldo &amp; anggaran
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-semibold text-emerald-700 shrink-0">Buka</span>
+              </button>
 
               <HomeExpenseChartPreviewCard
                 transactions={state.transactions}
@@ -2205,27 +2448,11 @@ export default function App() {
             })()}
 
             {txSubTab === 'drafts' && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-emerald-900">Cek Notifikasi Terbaru</p>
-                  <p className="text-[11px] text-slate-600">
-                    Pindai ulang antrean notifikasi aktif agar transaksi tidak telat masuk ke Antrean Draft.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const msg =
-                      draftTransactions.length > 0
-                        ? `Antrean disegarkan · ${draftTransactions.length} draft menunggu konfirmasi. (Pemindaian bilah notifikasi perangkat aktif penuh di APK Android).`
-                        : 'Antrean disegarkan · Tidak ada draft baru. Pemindaian bilah notifikasi perangkat aktif penuh di APK Android.';
-                    setToast({ message: msg });
-                  }}
-                  className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
-                >
-                  <RefreshIcon />
-                  <span>Refresh Notif</span>
-                </button>
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                <p className="text-xs font-semibold text-emerald-900">Cek Notifikasi Terbaru</p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Tarik layar ke bawah lalu lepas untuk menyegarkan antrean notifikasi aktif agar transaksi tidak telat masuk ke Antrean Draft.
+                </p>
               </div>
             )}
 
@@ -2616,6 +2843,20 @@ export default function App() {
               </button>
               <h1 className="text-lg sm:text-xl font-bold text-slate-900">{drawerTitle}</h1>
             </div>
+
+            {activeDrawerRoute === 'ai_agent' && (
+              <AiAgentSection
+                messages={state.aiAgentMessages ?? []}
+                wallets={state.wallets}
+                categories={state.categories}
+                onSendMessage={handleAiSendMessage}
+                onUpdateProposal={handleAiUpdateProposal}
+                onApproveProposal={handleAiApproveProposal}
+                onApproveAllPending={handleAiApproveAllPending}
+                onDiscardProposal={handleAiDiscardProposal}
+                onClearHistory={handleAiClearHistory}
+              />
+            )}
 
             {activeDrawerRoute === 'categories' && (
               <CategoryManagerSection
@@ -3167,6 +3408,7 @@ export default function App() {
             )}
           </div>
         )}
+        </PullToRefresh>
       </main>
 
       {/* Desktop FAB (menggantikan tombol Catat Cepat yang dihapus dari TopAppBar) */}

@@ -118,6 +118,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.UnknownHostException
+import com.sakulokal.app.ui.components.DompetKuPullToRefreshBox
 import javax.inject.Inject
 
 sealed interface UpdatePhase {
@@ -539,8 +540,9 @@ fun PlansOverviewScreen(
         BudgetCalculator.resolveSalaryCategoryId(categories, budgetSettings.salaryCategoryId)
     }
 
+    DompetKuPullToRefreshBox(modifier = modifier) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
@@ -860,6 +862,7 @@ fun PlansOverviewScreen(
                 Text("Pengaturan, Data Contoh & Cek Pembaruan")
             }
         }
+    }
     }
 
     if (showAddAllocationDialog) {

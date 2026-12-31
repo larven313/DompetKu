@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Home
@@ -103,6 +104,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sakulokal.app.domain.model.TransactionType
 import com.sakulokal.app.domain.model.TransactionWithDetails
 import com.sakulokal.app.service.FinanceNotificationListenerService
+import com.sakulokal.app.ui.ai.AiAgentScreen
+import com.sakulokal.app.ui.ai.AiAgentViewModel
 import com.sakulokal.app.ui.analytics.AnalyticsViewModel
 import com.sakulokal.app.ui.analytics.ExpenseAnalyticsScreen
 import com.sakulokal.app.ui.drawer.DrawerCategoriesScreen
@@ -140,6 +143,7 @@ private enum class MainTab(val label: String, val icon: ImageVector) {
 }
 
 private enum class DrawerRoute(val title: String, val icon: ImageVector) {
+    AI_AGENT("Asisten AI", Icons.Outlined.AutoAwesome),
     CATEGORIES("Kelola Kategori & Subkategori", Icons.Outlined.Category),
     RECURRING_AND_GOALS("Tagihan Berulang & Target Tabungan", Icons.Outlined.Repeat),
     TRIPS("Pengeluaran Liburan", Icons.Outlined.FlightTakeoff),
@@ -173,6 +177,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val analyticsViewModel: AnalyticsViewModel = hiltViewModel()
     val drawerViewModel: DrawerViewModel = hiltViewModel()
+    val aiAgentViewModel: AiAgentViewModel = hiltViewModel()
 
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val txState by transactionsViewModel.uiState.collectAsStateWithLifecycle()
@@ -181,6 +186,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
     val analyticsState by analyticsViewModel.uiState.collectAsStateWithLifecycle()
     val aiConfigState by analyticsViewModel.aiConfigState.collectAsStateWithLifecycle()
     val drawerStateUi by drawerViewModel.uiState.collectAsStateWithLifecycle()
+    val aiAgentState by aiAgentViewModel.uiState.collectAsStateWithLifecycle()
 
     if (!homeState.preferences.onboardingCompleted) {
         OnboardingScreen(
@@ -367,6 +373,7 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                     )
                     listOf(
+                        DrawerRoute.AI_AGENT,
                         DrawerRoute.CATEGORIES,
                         DrawerRoute.RECURRING_AND_GOALS,
                         DrawerRoute.TRIPS,
@@ -627,6 +634,17 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         onBack = null
                     )
 
+                    "DRAWER_${DrawerRoute.AI_AGENT.name}" -> AiAgentScreen(
+                        state = aiAgentState,
+                        onSendMessage = aiAgentViewModel::sendMessage,
+                        onUpdateProposal = aiAgentViewModel::updateProposal,
+                        onApproveProposal = aiAgentViewModel::approveProposal,
+                        onApproveAllPending = aiAgentViewModel::approveAllPending,
+                        onDiscardProposal = aiAgentViewModel::discardProposal,
+                        onClearHistory = aiAgentViewModel::clearHistory,
+                        onDismissBanner = aiAgentViewModel::dismissBanner
+                    )
+
                     "DRAWER_${DrawerRoute.CATEGORIES.name}" -> DrawerCategoriesScreen(
                         categories = homeState.categories,
                         onSaveCategory = { category -> homeViewModel.saveCustomCategory(category) },
@@ -741,6 +759,10 @@ fun DompetKuRoot(openQuickAddOnLaunch: Boolean) {
                         onOpenBudgetPlanner = {
                             plansInitialSubTab = 0
                             currentTab = MainTab.PLANS
+                        },
+                        onOpenAiAgent = {
+                            showExpenseAnalytics = false
+                            activeDrawerRoute = DrawerRoute.AI_AGENT
                         },
                         onEditTransaction = ::openEditTransactionSheet,
                         onDeleteTransaction = homeViewModel::deleteTransaction,

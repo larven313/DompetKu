@@ -108,6 +108,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import com.sakulokal.app.ui.components.DompetKuPullToRefreshBox
 import kotlin.math.sin
 
 private fun formatAiUpdatedTimestamp(epochMillis: Long): String {
@@ -436,8 +437,12 @@ fun ExpenseAnalyticsScreen(
         return if (hideBalances) "Rp••••••" else IndonesianFormatters.formatRupiah(signedAmt, showPlus)
     }
 
+    DompetKuPullToRefreshBox(
+        modifier = modifier,
+        onRefresh = { onAnalyzeNow() }
+    ) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1041,6 +1046,7 @@ fun ExpenseAnalyticsScreen(
                 }
             }
         }
+    }
     }
 
     if (pickingStartDate) {

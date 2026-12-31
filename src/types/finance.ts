@@ -258,3 +258,29 @@ export const KNOWN_NOTIFICATION_APPS: NotificationAppOption[] = [
   { label: 'Yahoo Mail', packageName: 'com.yahoo.mobile.client.android.mail', group: 'Email' },
 ];
 
+export type AiAgentProposalStatus = 'PENDING' | 'APPROVED' | 'DISCARDED';
+
+export interface AiAgentTransactionProposal {
+  id: string;
+  type: 'EXPENSE' | 'INCOME' | 'TRANSFER';
+  amountIdr: number;
+  merchantName: string;
+  note: string;
+  walletId: number;
+  destinationWalletId?: number | null;
+  categoryId?: number | null;
+  occurredAtMillis: number;
+  guessedFields: string[];
+  status: AiAgentProposalStatus;
+}
+
+export type AiAgentRole = 'USER' | 'ASSISTANT';
+
+export interface AiAgentMessage {
+  id: string;
+  role: AiAgentRole;
+  text: string;
+  proposals: AiAgentTransactionProposal[];
+  isAiGenerated: boolean;
+  createdAtMillis: number;
+}

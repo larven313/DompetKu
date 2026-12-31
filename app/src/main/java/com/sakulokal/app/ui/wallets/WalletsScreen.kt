@@ -84,6 +84,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.sakulokal.app.ui.components.DompetKuPullToRefreshBox
 import javax.inject.Inject
 
 sealed interface WalletsEvent {
@@ -207,8 +208,9 @@ fun WalletsScreen(
         state.wallets.groupBy { it.type }
     }
 
+    DompetKuPullToRefreshBox(modifier = modifier) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
@@ -515,6 +517,7 @@ fun WalletsScreen(
                 }
             }
         }
+    }
     }
 
     if (showBulkDeleteConfirm && activeSelectedIds.isNotEmpty()) {

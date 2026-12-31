@@ -2,7 +2,15 @@ package com.sakulokal.app.data.ai
 
 import com.sakulokal.app.domain.ai.AiAggregatePayload
 import com.sakulokal.app.domain.ai.AiSummarySchedulerPolicy
+import com.sakulokal.app.domain.model.AiAgentMessage
+import com.sakulokal.app.domain.model.AiAgentProposalStatus
+import com.sakulokal.app.domain.model.AiAgentRole
+import com.sakulokal.app.domain.model.AiAgentTransactionProposal
 import com.sakulokal.app.domain.model.AiSummaryRecord
+import com.sakulokal.app.domain.model.BudgetSummary
+import com.sakulokal.app.domain.model.Category
+import com.sakulokal.app.domain.model.TransactionType
+import com.sakulokal.app.domain.model.Wallet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -10,6 +18,9 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -83,6 +94,166 @@ class GeminiAiSummaryClient @Inject constructor() {
                 prompt = prompt,
                 expectJson = false
             ).trim()
+        }
+    }
+
+    suspend fun runAiAgentPrompt(
+        apiKey: String,
+        userText: String,
+        wallets: List<Wallet>,
+        categories: List<Category>,
+        budgetSummary: BudgetSummary,
+        monthIncomeIdr: Long,
+        monthExpenseIdr: Long,
+        defaultWalletId: Long?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Result<AiAgentMessage> = withContext(Dispatchers.IO) {
+        runCatching {
+            val today = LocalDate.now()
+            val walletsJson = JSONArray().apply {
+                wallets.forEach { w ->
+                    put(
+                        JSONObject().apply {
+                            put("id", w.id)
+                            put("name", w.name)
+                            put("type", w.type.name)
+                            put("balanceIdr", w.balanceIdr)
+                        }
+                    )
+                }
+            }
+            val categoriesJson = JSONArray().apply {
+                categories.forEach { c ->
+                    put(
+                        JSONObject().apply {
+                            put("id", c.id)
+                            put("name", c.name)
+                            put("kind", c.kind.name)
+                        }
+                    )
+                }
+            }
+            val budgetJson = JSONArray().apply {
+                budgetSummary.items.forEach { a ->
+                    put(
+                        JSONObject().apply {
+                            put("name", a.allocation.name)
+                            put("targetIdr", a.allocatedIdr)
+                            put("spentIdr", a.usedIdr)
+                            put("remainingIdr", a.remainingIdr)
+                        }
+                    )
+                }
+            }
+
+            val prompt = """
+                Anda adalah Asisten AI Keuangan pribadi DompetKu (Bahasa Indonesia, santai tapi jelas & rapi).
+                Tanggal hari ini: $today
+                Dompet tersedia (tanpa nomor rekening): $walletsJson
+                Kategori tersedia: $categoriesJson
+                Ringkasan bulan ini: pemasukan=$monthIncomeIdr, pengeluaran=$monthExpenseIdr
+                Alokasi anggaran: $budgetJson
+                Default walletId jika tidak disebut: ${defaultWalletId ?: wallets.firstOrNull()?.id ?: 0}
+
+                Pesan pengguna: "${userText.trim().take(500)}"
+
+                Tugas:
+                - Jika pengguna menyebut 1 atau lebih transaksi (bahkan singkat seperti "mie ayam 25k, es teh 5k, gojek 8k semua pake blu"), pecah menjadi daftar proposals.
+                - Pahami singkatan nominal Indonesia: k/rb/ribu = x1000, jt/juta = x1000000.
+                - Jika pengguna bertanya soal saldo, anggaran, pengeluaran, atau tips keuangan, jawab akurat di "reply" berdasarkan angka di atas dan biarkan "proposals" kosong [].
+                - Kembalikan HANYA JSON valid dengan struktur persis:
+                {
+                  "reply": "string singkat & ramah",
+                  "proposals": [
+                    {
+                      "type": "EXPENSE" | "INCOME" | "TRANSFER",
+                      "merchantName": "nama singkat item/toko",
+                      "amountIdr": 25000,
+                      "walletId": 1,
+                      "destinationWalletId": null,
+                      "categoryId": 1,
+                      "dateYmd": "$today",
+                      "guessedFields": ["kategori", "dompet"]
+                    }
+                  ]
+                }
+            """.trimIndent()
+
+            val responseText = callGeminiGenerateContent(
+                apiKey = apiKey,
+                prompt = prompt,
+                expectJson = true
+            )
+            val parsed = parseStructuredJson(responseText)
+            val replyText = parsed.optString("reply").ifBlank {
+                "Siap, ini hasil analisis dari catatanmu."
+            }
+            val arr = parsed.optJSONArray("proposals") ?: JSONArray()
+            val validWalletIds = wallets.map { it.id }.toSet()
+            val fallbackWalletId = defaultWalletId?.takeIf { it in validWalletIds }
+                ?: wallets.firstOrNull()?.id ?: 0L
+            val validCategoryIds = categories.map { it.id }.toSet()
+            val zone = ZoneId.systemDefault()
+
+            val proposals = mutableListOf<AiAgentTransactionProposal>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val amt = obj.optLong("amountIdr", 0L)
+                if (amt <= 0L) continue
+                val type = when (obj.optString("type").uppercase()) {
+                    "INCOME" -> TransactionType.INCOME
+                    "TRANSFER" -> TransactionType.TRANSFER
+                    else -> TransactionType.EXPENSE
+                }
+                val rawWalletId = obj.optLong("walletId", fallbackWalletId)
+                val walletId = if (rawWalletId in validWalletIds) rawWalletId else fallbackWalletId
+                val destWalletId = if (type == TransactionType.TRANSFER && !obj.isNull("destinationWalletId")) {
+                    obj.optLong("destinationWalletId", -1L).takeIf { it in validWalletIds && it != walletId }
+                } else {
+                    null
+                }
+                val catId = if (type != TransactionType.TRANSFER && !obj.isNull("categoryId")) {
+                    obj.optLong("categoryId", -1L).takeIf { it in validCategoryIds }
+                } else {
+                    null
+                }
+                val dateYmd = obj.optString("dateYmd").trim()
+                val occurredAt = runCatching {
+                    LocalDate.parse(dateYmd).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                }.getOrDefault(nowMillis)
+                val guessed = mutableListOf<String>()
+                val gArr = obj.optJSONArray("guessedFields")
+                if (gArr != null) {
+                    for (g in 0 until gArr.length()) {
+                        val txt = gArr.optString(g).trim()
+                        if (txt.isNotEmpty()) guessed.add(txt)
+                    }
+                }
+                proposals.add(
+                    AiAgentTransactionProposal(
+                        id = UUID.randomUUID().toString(),
+                        type = type,
+                        amountIdr = amt,
+                        merchantName = obj.optString("merchantName").trim().ifBlank { "Transaksi" }.take(48),
+                        note = obj.optString("merchantName").trim().take(120),
+                        walletId = walletId,
+                        destinationWalletId = destWalletId,
+                        categoryId = catId,
+                        occurredAtMillis = occurredAt,
+                        guessedFields = guessed,
+                        status = AiAgentProposalStatus.PENDING
+                    )
+                )
+            }
+
+            AiAgentMessage(
+                id = UUID.randomUUID().toString(),
+                role = AiAgentRole.ASSISTANT,
+                text = replyText,
+                proposals = proposals,
+                isAiGenerated = true,
+                createdAtMillis = nowMillis
+            )
         }
     }
 

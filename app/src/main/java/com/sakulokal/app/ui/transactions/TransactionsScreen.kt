@@ -112,6 +112,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.sakulokal.app.ui.components.DompetKuPullToRefreshBox
 import javax.inject.Inject
 
 data class TransactionsUiState(
@@ -610,46 +611,68 @@ fun TransactionsScreen(
                 val grouped = remember(state.posted) {
                     state.posted.groupBy { IndonesianFormatters.formatDate(it.transaction.occurredAt) }
                 }
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    grouped.forEach { (dateHeader, itemsForDate) ->
-                        item(key = "header_$dateHeader") {
-                            Text(
-                                text = dateHeader,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-                            )
+                DompetKuPullToRefreshBox(
+                    onRefresh = {
+                        if (FinanceNotificationListenerService.isNotificationAccessGranted(context)) {
+                            runCatching {
+                                FinanceNotificationListenerService.scanActiveNotificationsNow(context)
+                            }
                         }
-                        items(itemsForDate, key = { it.transaction.id }) { item ->
-                            val txId = item.transaction.id
-                            val isSelected = txId in activeSelectedIds
-                            TransactionRowItem(
-                                item = item,
-                                hideBalance = state.hideBalances,
-                                isSelectionMode = isSelectionMode,
-                                isSelected = isSelected,
-                                onClick = {
-                                    if (isSelectionMode) {
+                    }
+                ) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        grouped.forEach { (dateHeader, itemsForDate) ->
+                            item(key = "header_$dateHeader") {
+                                Text(
+                                    text = dateHeader,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(itemsForDate, key = { it.transaction.id }) { item ->
+                                val txId = item.transaction.id
+                                val isSelected = txId in activeSelectedIds
+                                TransactionRowItem(
+                                    item = item,
+                                    hideBalance = state.hideBalances,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = isSelected,
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            selectedIds = if (isSelected) selectedIds - txId else selectedIds + txId
+                                        } else {
+                                            onEditTransaction(item)
+                                        }
+                                    },
+                                    onLongClick = {
                                         selectedIds = if (isSelected) selectedIds - txId else selectedIds + txId
-                                    } else {
-                                        onEditTransaction(item)
-                                    }
-                                },
-                                onLongClick = {
-                                    selectedIds = if (isSelected) selectedIds - txId else selectedIds + txId
-                                },
-                                onDelete = { onDeleteTransaction(txId) }
-                            )
-                            HorizontalDivider()
+                                    },
+                                    onDelete = { onDeleteTransaction(txId) }
+                                )
+                                HorizontalDivider()
+                            }
                         }
                     }
                 }
             }
         } else {
+            DompetKuPullToRefreshBox(
+                onRefresh = {
+                    if (!isScanningNotifications) {
+                        isScanningNotifications = true
+                        val result = FinanceNotificationListenerService.scanActiveNotificationsNow(context)
+                        notificationScanMessage = result.message
+                        isScanningNotifications = false
+                    }
+                }
+            ) {
             LazyColumn(
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -664,52 +687,21 @@ fun TransactionsScreen(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Cek Notifikasi Terbaru",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Pindai ulang notifikasi aktif agar transaksi tidak telat masuk.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Button(
-                                    onClick = {
-                                        if (isScanningNotifications) return@Button
-                                        scope.launch {
-                                            isScanningNotifications = true
-                                            val result = FinanceNotificationListenerService.scanActiveNotificationsNow(context)
-                                            notificationScanMessage = result.message
-                                            isScanningNotifications = false
-                                        }
-                                    },
-                                    enabled = !isScanningNotifications
-                                ) {
-                                    if (isScanningNotifications) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary
-                                        )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Cek Notifikasi Terbaru",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (isScanningNotifications) {
+                                        "Sedang memindai notifikasi aktif..."
                                     } else {
-                                        Icon(
-                                            Icons.Outlined.Refresh,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (isScanningNotifications) "Memindai..." else "Refresh")
-                                }
+                                        "Tarik layar ke bawah lalu lepas untuk memindai ulang notifikasi aktif agar transaksi tidak telat masuk."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             if (!notificationScanMessage.isNullOrBlank()) {
                                 Surface(
@@ -831,6 +823,7 @@ fun TransactionsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

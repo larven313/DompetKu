@@ -367,3 +367,37 @@ data class HomeUiState(
     val budgetSummary: BudgetSummary = BudgetSummary(),
     val homeAiSummary: AiSummaryRecord? = null
 )
+
+enum class AiAgentProposalStatus {
+    PENDING,
+    APPROVED,
+    DISCARDED
+}
+
+data class AiAgentTransactionProposal(
+    val id: String,
+    val type: TransactionType = TransactionType.EXPENSE,
+    val amountIdr: Long = 0L,
+    val merchantName: String = "",
+    val note: String = "",
+    val walletId: Long = 0L,
+    val destinationWalletId: Long? = null,
+    val categoryId: Long? = null,
+    val occurredAtMillis: Long = System.currentTimeMillis(),
+    val guessedFields: List<String> = emptyList(),
+    val status: AiAgentProposalStatus = AiAgentProposalStatus.PENDING
+)
+
+enum class AiAgentRole {
+    USER,
+    ASSISTANT
+}
+
+data class AiAgentMessage(
+    val id: String,
+    val role: AiAgentRole,
+    val text: String,
+    val proposals: List<AiAgentTransactionProposal> = emptyList(),
+    val isAiGenerated: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)

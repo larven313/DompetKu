@@ -86,6 +86,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import com.sakulokal.app.ui.components.DompetKuPullToRefreshBox
 import java.time.ZoneId
 
 @Composable
@@ -318,8 +319,9 @@ fun DrawerTripsScreen(
     val now = System.currentTimeMillis()
     val expenseColor = nominalColorForPolarity(NominalPolarity.NEGATIVE)
 
+    DompetKuPullToRefreshBox(modifier = modifier) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .animateContentSize(),
         contentPadding = PaddingValues(16.dp),
@@ -571,6 +573,7 @@ fun DrawerTripsScreen(
                 }
             }
         }
+    }
     }
 
     if (showEditor) {
